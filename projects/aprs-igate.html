@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="dcterms.date" content="2026-12-17">
+<meta name="description" content="A receive-only APRS gateway on the Raspberry Pi 5 ground station. An RTL-SDR dongle and Direwolf listen on 144.390 MHz and pass what they decode to APRS-IS, so a tracker on a rocket can appear on aprs.fi from a launch field with no infrastructure. Brought up at home on 2026-08-31. As of its last notes, neither a packet passed from the air to the internet nor a field trial is on record.">
+
+<title>APRS I-Gate – Francisco Velez | Data Science Portfolio</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../">
+<script src="../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../site_libs/quarto-html/popper.min.js"></script>
+<script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../site_libs/bootstrap/bootstrap-294c318918178e6644cc5b7826cf49fd.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+
+
+<link rel="stylesheet" href="../styles.css">
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../index.html">
+    <span class="navbar-title">Francisco Velez | Data Science Portfolio</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../index.html"> 
+<span class="menu-text">Home</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../about.html"> 
+<span class="menu-text">About</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../projects.html"> 
+<span class="menu-text">Projects</span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+</div>
+            <div id="quarto-search" class="" title="Search"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#how-it-works" id="toc-how-it-works" class="nav-link" data-scroll-target="#how-it-works">How it works</a></li>
+  <li><a href="#what-changed-from-v1" id="toc-what-changed-from-v1" class="nav-link" data-scroll-target="#what-changed-from-v1">What changed from V1</a></li>
+  <li><a href="#what-the-bring-up-measured" id="toc-what-the-bring-up-measured" class="nav-link" data-scroll-target="#what-the-bring-up-measured">What the bring-up measured</a></li>
+  <li><a href="#one-dongle-two-jobs" id="toc-one-dongle-two-jobs" class="nav-link" data-scroll-target="#one-dongle-two-jobs">One dongle, two jobs</a></li>
+  <li><a href="#open-items" id="toc-open-items" class="nav-link" data-scroll-target="#open-items">Open items</a></li>
+  <li><a href="#links" id="toc-links" class="nav-link" data-scroll-target="#links">Links</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<div class="quarto-title-block"><div><h1 class="title">APRS I-Gate</h1><button type="button" class="btn code-tools-button" id="quarto-code-tools-source"><i class="bi"></i> Code</button></div></div>
+  <div class="quarto-categories">
+    <div class="quarto-category">amateur radio</div>
+    <div class="quarto-category">APRS</div>
+    <div class="quarto-category">SDR</div>
+    <div class="quarto-category">Raspberry Pi</div>
+    <div class="quarto-category">rocketry</div>
+    <div class="quarto-category">hardware</div>
+  </div>
+  </div>
+
+<div>
+  <div class="description">
+    A receive-only APRS gateway on the Raspberry Pi 5 ground station. An RTL-SDR dongle and Direwolf listen on 144.390 MHz and pass what they decode to APRS-IS, so a tracker on a rocket can appear on aprs.fi from a launch field with no infrastructure. Brought up at home on 2026-08-31. As of its last notes, neither a packet passed from the air to the internet nor a field trial is on record.
+  </div>
+</div>
+
+
+<div class="quarto-title-meta">
+
+    
+    <div>
+    <div class="quarto-title-meta-heading">Published</div>
+    <div class="quarto-title-meta-contents">
+      <p class="date">December 17, 2026</p>
+    </div>
+  </div>
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="overview" class="level2">
+<h2 class="anchored" data-anchor-id="overview">Overview</h2>
+<p>APRS (Automatic Packet Reporting System) is an amateur radio network in which stations broadcast short digital packets, usually their position, on one shared frequency: 144.390 MHz in North America. An I-Gate is a receiver that passes the packets it hears on to APRS-IS, the internet side of that network, which is where map sites such as <a href="https://aprs.fi">aprs.fi</a> get what they draw.</p>
+<p>Most high-power launch sites are out of range of any I-Gate, so the <a href="../projects/lora-radiorocket.html">V1 ground station</a> carried its own. The <a href="../projects/lora-radiorocket-v2.html">V2 write-up</a> left that APRS side out. This page is the APRS side, rebuilt in a small repository of its own: one Direwolf config template, one systemd unit and the bring-up notes.</p>
+<p>Like V2, it was built with <a href="https://claude.com/claude-code">Claude Code</a> working in the repository alongside me. The decisions in the bring-up notes are mine, and “we” below means that pairing.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Status, 2026-12-16
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Brought up on <code>apogee-gs</code>, the Pi 5 ground station, on 2026-08-31: the dongle was detected, Direwolf decoded live regional traffic, APRS-IS accepted the login, and the gate’s own station appeared on aprs.fi. No packet heard on the air is on record as passed on to APRS-IS yet. Nothing records the gate at a launch field, and the rocket’s tracker is still planned. Since 2026-12-16 the box is set to start the scanner at boot, so the I-Gate runs only when I switch the dongle over to it.</p>
+</div>
+</div>
+</section>
+<section id="how-it-works" class="level2">
+<h2 class="anchored" data-anchor-id="how-it-works">How it works</h2>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="../images/aprs-igate/signal-path.png" class="img-fluid figure-img" alt="Flow diagram in two rows. Top row: an APRS tracker on the rocket, drawn dashed because it is planned, sends position packets on 144.390 MHz to an antenna, which feeds an RTL-SDR Blog V4 USB dongle over coax. The dongle is shared with the scanner, one owner at a time. Bottom row: on the Raspberry Pi 5, inside aprs-igate.service, rtl_fm turns the FM signal into audio and pipes it to direwolf, a software TNC and I-Gate, which sends packets over the internet to APRS-IS and on to the aprs.fi map. The gate itself never transmits."></p>
+<figcaption>Diagram of the signal path the gate is built for. The tracker is planned, and no packet is on record as having travelled the whole path yet.</figcaption>
+</figure>
+</div>
+<p>The gate is one shell pipeline, the same shape V1 used, now started by systemd:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">rtl_fm</span> <span class="at">-f</span> 144.39M <span class="at">-g</span> 49.6 <span class="at">-</span> <span class="kw">|</span> <span class="ex">direwolf</span> <span class="at">-c</span> /etc/aprs-igate/igate.conf <span class="at">-r</span> 24000 <span class="at">-D</span> 1 <span class="at">-t</span> 0 <span class="at">-</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>rtl_fm</code> tunes the RTL-SDR, a USB software-defined radio receiver, and writes demodulated FM audio to a pipe. <a href="https://github.com/wb2osz/direwolf">Direwolf</a> reads that audio, does the work of a TNC (terminal node controller, the modem that turns packet tones back into data), logs in to APRS-IS and hands over what it decoded.</p>
+<p>The gate is receive-only by decision. Gating needs no transmitter. Digipeating, re-transmitting packets on the air so they carry further, does need one and is left for later. The gate reports its own position over the internet side only, at deliberately coarse coordinates.</p>
+</section>
+<section id="what-changed-from-v1" class="level2">
+<h2 class="anchored" data-anchor-id="what-changed-from-v1">What changed from V1</h2>
+<p>The README lists the last four rows as decided up front. The computer was settled on bring-up day.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>V1</th>
+<th>This rebuild</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Computer</td>
+<td>Libre LePotato</td>
+<td><code>apogee-gs</code>, the Raspberry Pi 5 that runs the V2 ground station</td>
+<td>The Pi 5 already runs many jobs and had the dongle wired in; the LePotato stays in the parts bin</td>
+</tr>
+<tr class="even">
+<td>Direwolf and the SDR tools</td>
+<td>Direwolf built from source</td>
+<td>Debian 13 packages: Direwolf 1.7, rtl-sdr 2.0.2</td>
+<td>Reproducible from a fresh card</td>
+</tr>
+<tr class="odd">
+<td>Start at boot</td>
+<td>A crontab entry</td>
+<td>A systemd unit</td>
+<td>Supervised restart and a journal</td>
+</tr>
+<tr class="even">
+<td>Using the box</td>
+<td>Ubuntu Desktop, VNC and the Xastir map on the box</td>
+<td>Headless; the map is aprs.fi or a laptop</td>
+<td>The box is an appliance, not a workstation</td>
+</tr>
+<tr class="odd">
+<td>Callsign and passcode</td>
+<td>In the live config only</td>
+<td>A template in git, the real file only on the box</td>
+<td>Operator identity is field configuration and is never committed</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="what-the-bring-up-measured" class="level2">
+<h2 class="anchored" data-anchor-id="what-the-bring-up-measured">What the bring-up measured</h2>
+<p>The packaged rtl-sdr detected the RTL-SDR Blog V4 with no source build, after a udev reload. We set the gain by measurement. On automatic gain and on low fixed gains the receiver went deaf on the coax run to the basement. At maximum gain it heard 9 carriers in 75 seconds, so the unit fixes <code>-g 49.6</code>. The bring-up antenna was a J-pole on the roof, because the project box’s own antenna is weak inside a metal box in a basement.</p>
+<p>Decoding still needs tuning: audio levels read 72 to 89 against an ideal of about 50. Until that is done the gate is set to forward whatever does decode.</p>
+</section>
+<section id="one-dongle-two-jobs" class="level2">
+<h2 class="anchored" data-anchor-id="one-dongle-two-jobs">One dongle, two jobs</h2>
+<p><code>apogee-gs</code> has one RTL-SDR, and the <a href="../projects/mcfrs-scanner.html">MCFRS scanner</a> uses it too. Each systemd unit file names the other in a <code>Conflicts=</code> line, so starting one service makes systemd stop the other. A script in the scanner’s repository, <code>sdr-mode</code>, is the one sanctioned way to switch. Two round trips on 2026-09-02 were clean, with the I-Gate reconnecting to APRS-IS each time.</p>
+<p>Sharing the box went wrong twice. On 2026-09-02 the scanner’s audio server, on its default port, landed on one Direwolf was already using. Direwolf’s ports are now written into its config, and one table lists which service owns which port. On 2026-12-16 a power cut brought the box back up on the I-Gate, which was the boot default at the time, and the scanner recorded nothing until someone switched it back. The scanner has been the boot default since.</p>
+</section>
+<section id="open-items" class="level2">
+<h2 class="anchored" data-anchor-id="open-items">Open items</h2>
+<ul>
+<li><strong>First gated packet.</strong> Local decode and the APRS-IS login are each verified. A packet passed all the way through is still an unticked line in the bring-up notes.</li>
+<li><strong>Unattended reboot and decode tuning.</strong> Both unticked in the bring-up notes. The scanner’s notes do say the box came back up on the I-Gate after the 2026-12-16 power cut.</li>
+<li><strong>The switch test.</strong> Three of the five planned round trips remain, and the commit that added the I-Gate’s <code>Conflicts=</code> line on 2026-09-02 says it was not yet copied to the box. Nothing later records that it was.</li>
+<li><strong>The field.</strong> Everything above happened at home on a roof antenna. The README’s field hardware list is still headed “candidate”, the tracker (a QRPLabs LightAPRS 2.0) is planned, and the notes do not yet cover the internet connection a gate needs at a field.</li>
+<li><strong>Digipeating.</strong> Needs a transmit path. V1 validated one with a Baofeng UV-5R, an Android phone and an APRS-K1 cable.</li>
+</ul>
+</section>
+<section id="links" class="level2">
+<h2 class="anchored" data-anchor-id="links">Links</h2>
+<ul>
+<li><a href="https://github.com/velezf/aprs-igate">GitHub repository</a></li>
+<li><a href="https://github.com/velezf/aprs-igate/blob/main/docs/BRINGUP.md">Bring-up notes</a> · <a href="https://github.com/velezf/aprs-igate/blob/main/systemd/aprs-igate.service">systemd unit</a> · <a href="https://github.com/velezf/aprs-igate/blob/main/config/igate.conf.example">config template</a></li>
+<li><a href="https://github.com/velezf/lora-rocket-telemetry/blob/main/GroundStation/readme.md">V1 ground station notes</a> · <a href="https://github.com/velezf/mcfrs-scanner/blob/main/bin/sdr-mode"><code>sdr-mode</code></a> in the scanner repository</li>
+<li><a href="../projects/lora-radiorocket.html">LoRa RadioRocket V1</a> · <a href="../projects/lora-radiorocket-v2.html">LoRa RadioRocket V2</a> · <a href="../projects/mcfrs-scanner.html">MCFRS scanner</a></li>
+<li>Built on <a href="https://github.com/wb2osz/direwolf">Direwolf</a> and the rtl-sdr tools, both as packaged by Debian. The map is <a href="https://aprs.fi">aprs.fi</a>.</li>
+</ul>
+
+
+<!-- -->
+
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+    const viewSource = window.document.getElementById('quarto-view-source') ||
+                       window.document.getElementById('quarto-code-tools-source');
+    if (viewSource) {
+      const sourceUrl = viewSource.getAttribute("data-quarto-source-url");
+      viewSource.addEventListener("click", function(e) {
+        if (sourceUrl) {
+          // rstudio viewer pane
+          if (/\bcapabilities=\b/.test(window.location)) {
+            window.open(sourceUrl);
+          } else {
+            window.location.href = sourceUrl;
+          }
+        } else {
+          const modal = new bootstrap.Modal(document.getElementById('quarto-embedded-source-code-modal'));
+          modal.show();
+        }
+        return false;
+      });
+    }
+    function toggleCodeHandler(show) {
+      return function(e) {
+        const cellDetails = window.document.querySelectorAll(".cell details.code-fold");
+        for (let i=0; i<cellDetails.length; i++) {
+          const details = cellDetails[i];
+          if (show) {
+            details.open = true;
+          } else {
+            details.removeAttribute("open");
+          }
+        }
+        const cellCodeDivs = window.document.querySelectorAll(".cell div.sourceCode.cell-code");
+        const fromCls = show ? "hidden" : "unhidden";
+        const toCls = show ? "unhidden" : "hidden";
+        for (let i=0; i<cellCodeDivs.length; i++) {
+          const codeDiv = cellCodeDivs[i];
+          if (codeDiv.classList.contains(fromCls)) {
+            codeDiv.classList.remove(fromCls);
+            codeDiv.classList.add(toCls);
+          } 
+        }
+        return false;
+      }
+    }
+    const hideAllCode = window.document.getElementById("quarto-hide-all-code");
+    if (hideAllCode) {
+      hideAllCode.addEventListener("click", toggleCodeHandler(false));
+    }
+    const showAllCode = window.document.getElementById("quarto-show-all-code");
+    if (showAllCode) {
+      showAllCode.addEventListener("click", toggleCodeHandler(true));
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script><div class="modal fade" id="quarto-embedded-source-code-modal" tabindex="-1" aria-labelledby="quarto-embedded-source-code-modal-label" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="quarto-embedded-source-code-modal-label">Source Code</h5><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><div class="">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" data-shortcodes="false"><pre class="sourceCode markdown code-with-copy"><code class="sourceCode markdown"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="an">title:</span><span class="co"> "APRS I-Gate"</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="an">description:</span><span class="co"> "A receive-only APRS gateway on the Raspberry Pi 5 ground station. An RTL-SDR dongle and Direwolf listen on 144.390 MHz and pass what they decode to APRS-IS, so a tracker on a rocket can appear on aprs.fi from a launch field with no infrastructure. Brought up at home on 2026-08-31. As of its last notes, neither a packet passed from the air to the internet nor a field trial is on record."</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="an">date:</span><span class="co"> "2026-12-17"</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="an">categories:</span><span class="co"> [amateur radio, APRS, SDR, Raspberry Pi, rocketry, hardware]</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="an">image:</span><span class="co"> ../images/aprs-igate.jpg</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="fu">## Overview</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>APRS (Automatic Packet Reporting System) is an amateur radio network in which stations broadcast short digital packets, usually their position, on one shared frequency: 144.390 MHz in North America. An I-Gate is a receiver that passes the packets it hears on to APRS-IS, the internet side of that network, which is where map sites such as <span class="co">[</span><span class="ot">aprs.fi</span><span class="co">](https://aprs.fi)</span> get what they draw.</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>Most high-power launch sites are out of range of any I-Gate, so the <span class="co">[</span><span class="ot">V1 ground station</span><span class="co">](lora-radiorocket.qmd)</span> carried its own. The <span class="co">[</span><span class="ot">V2 write-up</span><span class="co">](lora-radiorocket-v2.qmd)</span> left that APRS side out. This page is the APRS side, rebuilt in a small repository of its own: one Direwolf config template, one systemd unit and the bring-up notes.</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>Like V2, it was built with <span class="co">[</span><span class="ot">Claude Code</span><span class="co">](https://claude.com/claude-code)</span> working in the repository alongside me. The decisions in the bring-up notes are mine, and "we" below means that pairing.</span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>::: {.callout-note}</span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a><span class="fu">## Status, 2026-12-16</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>Brought up on <span class="in">`apogee-gs`</span>, the Pi 5 ground station, on 2026-08-31: the dongle was detected, Direwolf decoded live regional traffic, APRS-IS accepted the login, and the gate's own station appeared on aprs.fi. No packet heard on the air is on record as passed on to APRS-IS yet. Nothing records the gate at a launch field, and the rocket's tracker is still planned. Since 2026-12-16 the box is set to start the scanner at boot, so the I-Gate runs only when I switch the dongle over to it.</span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>:::</span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a><span class="fu">## How it works</span></span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a><span class="al">![Diagram of the signal path the gate is built for. The tracker is planned, and no packet is on record as having travelled the whole path yet.](../images/aprs-igate/signal-path.png)</span>{fig-alt="Flow diagram in two rows. Top row: an APRS tracker on the rocket, drawn dashed because it is planned, sends position packets on 144.390 MHz to an antenna, which feeds an RTL-SDR Blog V4 USB dongle over coax. The dongle is shared with the scanner, one owner at a time. Bottom row: on the Raspberry Pi 5, inside aprs-igate.service, rtl_fm turns the FM signal into audio and pipes it to direwolf, a software TNC and I-Gate, which sends packets over the internet to APRS-IS and on to the aprs.fi map. The gate itself never transmits."}</span>
+<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-26"><a href="#cb2-26" aria-hidden="true" tabindex="-1"></a>The gate is one shell pipeline, the same shape V1 used, now started by systemd:</span>
+<span id="cb2-27"><a href="#cb2-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-28"><a href="#cb2-28" aria-hidden="true" tabindex="-1"></a><span class="in">```bash</span></span>
+<span id="cb2-29"><a href="#cb2-29" aria-hidden="true" tabindex="-1"></a><span class="ex">rtl_fm</span> <span class="at">-f</span> 144.39M <span class="at">-g</span> 49.6 <span class="at">-</span> <span class="kw">|</span> <span class="ex">direwolf</span> <span class="at">-c</span> /etc/aprs-igate/igate.conf <span class="at">-r</span> 24000 <span class="at">-D</span> 1 <span class="at">-t</span> 0 <span class="at">-</span></span>
+<span id="cb2-30"><a href="#cb2-30" aria-hidden="true" tabindex="-1"></a><span class="in">```</span></span>
+<span id="cb2-31"><a href="#cb2-31" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-32"><a href="#cb2-32" aria-hidden="true" tabindex="-1"></a><span class="in">`rtl_fm`</span> tunes the RTL-SDR, a USB software-defined radio receiver, and writes demodulated FM audio to a pipe. <span class="co">[</span><span class="ot">Direwolf</span><span class="co">](https://github.com/wb2osz/direwolf)</span> reads that audio, does the work of a TNC (terminal node controller, the modem that turns packet tones back into data), logs in to APRS-IS and hands over what it decoded.</span>
+<span id="cb2-33"><a href="#cb2-33" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-34"><a href="#cb2-34" aria-hidden="true" tabindex="-1"></a>The gate is receive-only by decision. Gating needs no transmitter. Digipeating, re-transmitting packets on the air so they carry further, does need one and is left for later. The gate reports its own position over the internet side only, at deliberately coarse coordinates.</span>
+<span id="cb2-35"><a href="#cb2-35" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-36"><a href="#cb2-36" aria-hidden="true" tabindex="-1"></a><span class="fu">## What changed from V1</span></span>
+<span id="cb2-37"><a href="#cb2-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-38"><a href="#cb2-38" aria-hidden="true" tabindex="-1"></a>The README lists the last four rows as decided up front. The computer was settled on bring-up day.</span>
+<span id="cb2-39"><a href="#cb2-39" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-40"><a href="#cb2-40" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> <span class="pp">|</span> V1 <span class="pp">|</span> This rebuild <span class="pp">|</span> Why <span class="pp">|</span></span>
+<span id="cb2-41"><a href="#cb2-41" aria-hidden="true" tabindex="-1"></a><span class="pp">|---|---|---|---|</span></span>
+<span id="cb2-42"><a href="#cb2-42" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Computer <span class="pp">|</span> Libre LePotato <span class="pp">|</span> <span class="in">`apogee-gs`</span>, the Raspberry Pi 5 that runs the V2 ground station <span class="pp">|</span> The Pi 5 already runs many jobs and had the dongle wired in; the LePotato stays in the parts bin <span class="pp">|</span></span>
+<span id="cb2-43"><a href="#cb2-43" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Direwolf and the SDR tools <span class="pp">|</span> Direwolf built from source <span class="pp">|</span> Debian 13 packages: Direwolf 1.7, rtl-sdr 2.0.2 <span class="pp">|</span> Reproducible from a fresh card <span class="pp">|</span></span>
+<span id="cb2-44"><a href="#cb2-44" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Start at boot <span class="pp">|</span> A crontab entry <span class="pp">|</span> A systemd unit <span class="pp">|</span> Supervised restart and a journal <span class="pp">|</span></span>
+<span id="cb2-45"><a href="#cb2-45" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Using the box <span class="pp">|</span> Ubuntu Desktop, VNC and the Xastir map on the box <span class="pp">|</span> Headless; the map is aprs.fi or a laptop <span class="pp">|</span> The box is an appliance, not a workstation <span class="pp">|</span></span>
+<span id="cb2-46"><a href="#cb2-46" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Callsign and passcode <span class="pp">|</span> In the live config only <span class="pp">|</span> A template in git, the real file only on the box <span class="pp">|</span> Operator identity is field configuration and is never committed <span class="pp">|</span></span>
+<span id="cb2-47"><a href="#cb2-47" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-48"><a href="#cb2-48" aria-hidden="true" tabindex="-1"></a><span class="fu">## What the bring-up measured</span></span>
+<span id="cb2-49"><a href="#cb2-49" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-50"><a href="#cb2-50" aria-hidden="true" tabindex="-1"></a>The packaged rtl-sdr detected the RTL-SDR Blog V4 with no source build, after a udev reload. We set the gain by measurement. On automatic gain and on low fixed gains the receiver went deaf on the coax run to the basement. At maximum gain it heard 9 carriers in 75 seconds, so the unit fixes <span class="in">`-g 49.6`</span>. The bring-up antenna was a J-pole on the roof, because the project box's own antenna is weak inside a metal box in a basement.</span>
+<span id="cb2-51"><a href="#cb2-51" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-52"><a href="#cb2-52" aria-hidden="true" tabindex="-1"></a>Decoding still needs tuning: audio levels read 72 to 89 against an ideal of about 50. Until that is done the gate is set to forward whatever does decode.</span>
+<span id="cb2-53"><a href="#cb2-53" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-54"><a href="#cb2-54" aria-hidden="true" tabindex="-1"></a><span class="fu">## One dongle, two jobs</span></span>
+<span id="cb2-55"><a href="#cb2-55" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-56"><a href="#cb2-56" aria-hidden="true" tabindex="-1"></a><span class="in">`apogee-gs`</span> has one RTL-SDR, and the <span class="co">[</span><span class="ot">MCFRS scanner</span><span class="co">](mcfrs-scanner.qmd)</span> uses it too. Each systemd unit file names the other in a <span class="in">`Conflicts=`</span> line, so starting one service makes systemd stop the other. A script in the scanner's repository, <span class="in">`sdr-mode`</span>, is the one sanctioned way to switch. Two round trips on 2026-09-02 were clean, with the I-Gate reconnecting to APRS-IS each time.</span>
+<span id="cb2-57"><a href="#cb2-57" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-58"><a href="#cb2-58" aria-hidden="true" tabindex="-1"></a>Sharing the box went wrong twice. On 2026-09-02 the scanner's audio server, on its default port, landed on one Direwolf was already using. Direwolf's ports are now written into its config, and one table lists which service owns which port. On 2026-12-16 a power cut brought the box back up on the I-Gate, which was the boot default at the time, and the scanner recorded nothing until someone switched it back. The scanner has been the boot default since.</span>
+<span id="cb2-59"><a href="#cb2-59" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-60"><a href="#cb2-60" aria-hidden="true" tabindex="-1"></a><span class="fu">## Open items</span></span>
+<span id="cb2-61"><a href="#cb2-61" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-62"><a href="#cb2-62" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**First gated packet.** Local decode and the APRS-IS login are each verified. A packet passed all the way through is still an unticked line in the bring-up notes.</span>
+<span id="cb2-63"><a href="#cb2-63" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Unattended reboot and decode tuning.** Both unticked in the bring-up notes. The scanner's notes do say the box came back up on the I-Gate after the 2026-12-16 power cut.</span>
+<span id="cb2-64"><a href="#cb2-64" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The switch test.** Three of the five planned round trips remain, and the commit that added the I-Gate's <span class="in">`Conflicts=`</span> line on 2026-09-02 says it was not yet copied to the box. Nothing later records that it was.</span>
+<span id="cb2-65"><a href="#cb2-65" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The field.** Everything above happened at home on a roof antenna. The README's field hardware list is still headed "candidate", the tracker (a QRPLabs LightAPRS 2.0) is planned, and the notes do not yet cover the internet connection a gate needs at a field.</span>
+<span id="cb2-66"><a href="#cb2-66" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Digipeating.** Needs a transmit path. V1 validated one with a Baofeng UV-5R, an Android phone and an APRS-K1 cable.</span>
+<span id="cb2-67"><a href="#cb2-67" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-68"><a href="#cb2-68" aria-hidden="true" tabindex="-1"></a><span class="fu">## Links</span></span>
+<span id="cb2-69"><a href="#cb2-69" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-70"><a href="#cb2-70" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="co">[</span><span class="ot">GitHub repository</span><span class="co">](https://github.com/velezf/aprs-igate)</span></span>
+<span id="cb2-71"><a href="#cb2-71" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="co">[</span><span class="ot">Bring-up notes</span><span class="co">](https://github.com/velezf/aprs-igate/blob/main/docs/BRINGUP.md)</span> · <span class="co">[</span><span class="ot">systemd unit</span><span class="co">](https://github.com/velezf/aprs-igate/blob/main/systemd/aprs-igate.service)</span> · <span class="co">[</span><span class="ot">config template</span><span class="co">](https://github.com/velezf/aprs-igate/blob/main/config/igate.conf.example)</span></span>
+<span id="cb2-72"><a href="#cb2-72" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="co">[</span><span class="ot">V1 ground station notes</span><span class="co">](https://github.com/velezf/lora-rocket-telemetry/blob/main/GroundStation/readme.md)</span> · <span class="co">[</span><span class="ot">`sdr-mode`</span><span class="co">](https://github.com/velezf/mcfrs-scanner/blob/main/bin/sdr-mode)</span> in the scanner repository</span>
+<span id="cb2-73"><a href="#cb2-73" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="co">[</span><span class="ot">LoRa RadioRocket V1</span><span class="co">](lora-radiorocket.qmd)</span> · <span class="co">[</span><span class="ot">LoRa RadioRocket V2</span><span class="co">](lora-radiorocket-v2.qmd)</span> · <span class="co">[</span><span class="ot">MCFRS scanner</span><span class="co">](mcfrs-scanner.qmd)</span></span>
+<span id="cb2-74"><a href="#cb2-74" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Built on <span class="co">[</span><span class="ot">Direwolf</span><span class="co">](https://github.com/wb2osz/direwolf)</span> and the rtl-sdr tools, both as packaged by Debian. The map is <span class="co">[</span><span class="ot">aprs.fi</span><span class="co">](https://aprs.fi)</span>.</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button" data-in-quarto-modal=""><i class="bi"></i></button></div>
+</div></div></div></div></div>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+<p>© 2025 Francisco Velez</p>
+</div>   
+    <div class="nav-footer-center">
+      &nbsp;
+    </div>
+    <div class="nav-footer-right">
+      <ul class="footer-items list-unstyled">
+    <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/velezf">
+      <i class="bi bi-github" role="img">
+</i> 
+    </a>
+  </li>  
+</ul>
+    </div>
+  </div>
+</footer>
+
+
+
+
+</body></html>
