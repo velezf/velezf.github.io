@@ -1,0 +1,74 @@
+---
+title: "APRS I-Gate"
+description: "A receive-only APRS gateway on the Raspberry Pi 5 ground station. An RTL-SDR dongle and Direwolf listen on 144.390 MHz and pass what they decode to APRS-IS, so a tracker on a rocket can appear on aprs.fi from a launch field with no infrastructure. Brought up at home on 2026-08-31. As of its last notes, neither a packet passed from the air to the internet nor a field trial is on record."
+date: "2026-12-17"
+categories: [amateur radio, APRS, SDR, Raspberry Pi, rocketry, hardware]
+image: ../images/aprs-igate.jpg
+---
+
+## Overview
+
+APRS (Automatic Packet Reporting System) is an amateur radio network in which stations broadcast short digital packets, usually their position, on one shared frequency: 144.390 MHz in North America. An I-Gate is a receiver that passes the packets it hears on to APRS-IS, the internet side of that network, which is where map sites such as [aprs.fi](https://aprs.fi) get what they draw.
+
+Most high-power launch sites are out of range of any I-Gate, so the [V1 ground station](lora-radiorocket.qmd) carried its own. The [V2 write-up](lora-radiorocket-v2.qmd) left that APRS side out. This page is the APRS side, rebuilt in a small repository of its own: one Direwolf config template, one systemd unit and the bring-up notes.
+
+Like V2, it was built with [Claude Code](https://claude.com/claude-code) working in the repository alongside me. The decisions in the bring-up notes are mine, and "we" below means that pairing.
+
+::: {.callout-note}
+## Status, 2026-12-16
+Brought up on `apogee-gs`, the Pi 5 ground station, on 2026-08-31: the dongle was detected, Direwolf decoded live regional traffic, APRS-IS accepted the login, and the gate's own station appeared on aprs.fi. No packet heard on the air is on record as passed on to APRS-IS yet. Nothing records the gate at a launch field, and the rocket's tracker is still planned. Since 2026-12-16 the box is set to start the scanner at boot, so the I-Gate runs only when I switch the dongle over to it.
+:::
+
+## How it works
+
+![Diagram of the signal path the gate is built for. The tracker is planned, and no packet is on record as having travelled the whole path yet.](../images/aprs-igate/signal-path.png){fig-alt="Flow diagram in two rows. Top row: an APRS tracker on the rocket, drawn dashed because it is planned, sends position packets on 144.390 MHz to an antenna, which feeds an RTL-SDR Blog V4 USB dongle over coax. The dongle is shared with the scanner, one owner at a time. Bottom row: on the Raspberry Pi 5, inside aprs-igate.service, rtl_fm turns the FM signal into audio and pipes it to direwolf, a software TNC and I-Gate, which sends packets over the internet to APRS-IS and on to the aprs.fi map. The gate itself never transmits."}
+
+The gate is one shell pipeline, the same shape V1 used, now started by systemd:
+
+```bash
+rtl_fm -f 144.39M -g 49.6 - | direwolf -c /etc/aprs-igate/igate.conf -r 24000 -D 1 -t 0 -
+```
+
+`rtl_fm` tunes the RTL-SDR, a USB software-defined radio receiver, and writes demodulated FM audio to a pipe. [Direwolf](https://github.com/wb2osz/direwolf) reads that audio, does the work of a TNC (terminal node controller, the modem that turns packet tones back into data), logs in to APRS-IS and hands over what it decoded.
+
+The gate is receive-only by decision. Gating needs no transmitter. Digipeating, re-transmitting packets on the air so they carry further, does need one and is left for later. The gate reports its own position over the internet side only, at deliberately coarse coordinates.
+
+## What changed from V1
+
+The README lists the last four rows as decided up front. The computer was settled on bring-up day.
+
+| | V1 | This rebuild | Why |
+|---|---|---|---|
+| Computer | Libre LePotato | `apogee-gs`, the Raspberry Pi 5 that runs the V2 ground station | The Pi 5 already runs many jobs and had the dongle wired in; the LePotato stays in the parts bin |
+| Direwolf and the SDR tools | Direwolf built from source | Debian 13 packages: Direwolf 1.7, rtl-sdr 2.0.2 | Reproducible from a fresh card |
+| Start at boot | A crontab entry | A systemd unit | Supervised restart and a journal |
+| Using the box | Ubuntu Desktop, VNC and the Xastir map on the box | Headless; the map is aprs.fi or a laptop | The box is an appliance, not a workstation |
+| Callsign and passcode | In the live config only | A template in git, the real file only on the box | Operator identity is field configuration and is never committed |
+
+## What the bring-up measured
+
+The packaged rtl-sdr detected the RTL-SDR Blog V4 with no source build, after a udev reload. We set the gain by measurement. On automatic gain and on low fixed gains the receiver went deaf on the coax run to the basement. At maximum gain it heard 9 carriers in 75 seconds, so the unit fixes `-g 49.6`. The bring-up antenna was a J-pole on the roof, because the project box's own antenna is weak inside a metal box in a basement.
+
+Decoding still needs tuning: audio levels read 72 to 89 against an ideal of about 50. Until that is done the gate is set to forward whatever does decode.
+
+## One dongle, two jobs
+
+`apogee-gs` has one RTL-SDR, and the [MCFRS scanner](mcfrs-scanner.qmd) uses it too. Each systemd unit file names the other in a `Conflicts=` line, so starting one service makes systemd stop the other. A script in the scanner's repository, `sdr-mode`, is the one sanctioned way to switch. Two round trips on 2026-09-02 were clean, with the I-Gate reconnecting to APRS-IS each time.
+
+Sharing the box went wrong twice. On 2026-09-02 the scanner's audio server, on its default port, landed on one Direwolf was already using. Direwolf's ports are now written into its config, and one table lists which service owns which port. On 2026-12-16 a power cut brought the box back up on the I-Gate, which was the boot default at the time, and the scanner recorded nothing until someone switched it back. The scanner has been the boot default since.
+
+## Open items
+
+- **First gated packet.** Local decode and the APRS-IS login are each verified. A packet passed all the way through is still an unticked line in the bring-up notes.
+- **Unattended reboot and decode tuning.** Both unticked in the bring-up notes. The scanner's notes do say the box came back up on the I-Gate after the 2026-12-16 power cut.
+- **The switch test.** Three of the five planned round trips remain, and the commit that added the I-Gate's `Conflicts=` line on 2026-09-02 says it was not yet copied to the box. Nothing later records that it was.
+- **The field.** Everything above happened at home on a roof antenna. The README's field hardware list is still headed "candidate", the tracker (a QRPLabs LightAPRS 2.0) is planned, and the notes do not yet cover the internet connection a gate needs at a field.
+- **Digipeating.** Needs a transmit path. V1 validated one with a Baofeng UV-5R, an Android phone and an APRS-K1 cable.
+
+## Links
+
+- [GitHub repository](https://github.com/velezf/aprs-igate)
+- [Bring-up notes](https://github.com/velezf/aprs-igate/blob/main/docs/BRINGUP.md) · [systemd unit](https://github.com/velezf/aprs-igate/blob/main/systemd/aprs-igate.service) · [config template](https://github.com/velezf/aprs-igate/blob/main/config/igate.conf.example)
+- [V1 ground station notes](https://github.com/velezf/lora-rocket-telemetry/blob/main/GroundStation/readme.md) · [`sdr-mode`](https://github.com/velezf/mcfrs-scanner/blob/main/bin/sdr-mode) in the scanner repository
+- [LoRa RadioRocket V1](lora-radiorocket.qmd) · [LoRa RadioRocket V2](lora-radiorocket-v2.qmd) · [MCFRS scanner](mcfrs-scanner.qmd)
+- Built on [Direwolf](https://github.com/wb2osz/direwolf) and the rtl-sdr tools, both as packaged by Debian. The map is [aprs.fi](https://aprs.fi).
