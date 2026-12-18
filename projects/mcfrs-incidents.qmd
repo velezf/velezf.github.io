@@ -1,0 +1,245 @@
+---
+title: "MCFRS Incident Dashboard"
+description: "An operations-center style list and map for Montgomery County, Maryland fire and rescue incidents: a FastAPI and PostgreSQL back end that polls one source adapter, and a thin Next.js and Leaflet front end. Today it runs only on a mock adapter with fictional incidents, because the live source it was first planned around is ruled out and its replacement is not built. A small ESP8266 desk display that will draw pages the server prepares is designed, with no firmware yet."
+date: "2026-12-17"
+categories: [Python, FastAPI, PostgreSQL, React, mapping, public safety, embedded]
+image: ../images/mcfrs-incidents.jpg
+---
+
+## Overview
+
+This is a dashboard for fire and rescue incidents in Montgomery County, Maryland: a list of active incidents beside a map, with station and apparatus awareness, the nearest hydrants for fire calls, filters, history and analytics. It was inspired by the old MCFRS "Active Incidents" web pager and built to do more than that page did.
+
+The caveat comes first. The dashboard has no live source of incidents. Its only working source adapter is a mock one, so every incident it has to show is fictional, and every screenshot on this page is of that mock data. The live source I first planned around turned out to be one whose data may not be used outside the product, and the replacement depends on two other projects of mine, the [P25 scanner](mcfrs-scanner.qmd) and the [dispatch transcription](mcfrs-dispatch-transcribe.qmd) work. That story has its own section below.
+
+The project spans two repositories. [`mcfrs-incidents`](https://github.com/velezf/mcfrs-incidents) is the app: a Python back end that polls a source, normalizes, stores and serves incidents, and a React front end that draws them. [`mcfrs-desk-display`](https://github.com/velezf/mcfrs-desk-display) is a small ESP8266 and OLED display for a desk that will rotate through six pages the app prepares for it. So far the display is a design: two decision records and no firmware.
+
+Both were built with [Claude Code](https://claude.com/claude-code) working in the repositories alongside me. I own every commit and merge and the judgment calls, and I maintain the Python side; Claude Code did most of the drafting, the tests and the decision records.
+
+**Not affiliated with Montgomery County or MCFRS.** What the dashboard shows is whatever its configured source publishes. Its history and analytics are derived from the feed as one instance observed it, and they are not the official record of incidents. The screenshots and the display illustration on this page use fictional data.
+
+::: {.callout-note}
+## Status, 2026-12-16
+Runs on mock data only. The UI, storage, history, analytics, hydrant lookup and Docker Compose setup were built on 2026-09-03. There is no live source: the adapter first planned is a stub that is never to be wired to real data, and the scanner-derived adapter that replaces it in the plan is not written. The server has a server-sent events endpoint that the front end does not use yet. Alerts are planned and not started; the ops board, communications view and admin page are placeholder pages. The desk display is design only (its status file is dated 2026-11-17): no firmware, and the endpoint it would read is not built. The most recent work, in December, was reference data: the county's incident types, its street list and an updated apparatus roster.
+:::
+
+## What it looks like
+
+![Screenshot with mock data: the dashboard running on its mock adapter, with Station mode open on the right. Every incident, address and unit assignment in the list is fictional. The station names, the station roster and the map are real reference data. The focus station is a setting, and the one shown was picked for the screenshot. Map © OpenStreetMap contributors.](../images/mcfrs-incidents/dashboard-station-mode.jpg){fig-alt="A dark three-pane web dashboard. Left: a list of fictional incident cards such as MASS CASUALTY at 900 Test Pkwy and GAS LEAK at 700 Fictional Pl, each with coloured unit badges. Middle: a street map with numbered station markers and incident markers. Right: a Station panel with counts, a unit roster and lists of involved and nearby incidents."}
+
+On a desktop the dashboard has three panes.
+
+- **The list.** One card per active incident: dispatch time and elapsed time, a category badge, the call type, status, address, municipality and station area, a badge per assigned unit, and the talkgroup when the source supplies one. It sorts by newest or by severity.
+- **The map.** Leaflet on OpenStreetMap tiles, with clustered incident markers, every station by number, and hospitals.
+- **Station mode or the incident drawer.** Station mode is "what matters to one station": how many active incidents involve it, how many of those are in its own area, what is active nearby but does not involve it yet, its roster with the busy units highlighted, and the nearest other stations. The focus station comes from a server setting, can be changed in the page, and the choice persists per browser. Selecting an incident replaces this pane with a drawer of everything known about it.
+
+Above the panes is a row of filter presets (thirteen built in, three of which follow the focus station, plus any you save), a free-text search across incident number, address, municipality, call type, talkgroup and unit designators, and a panel of finer filters by type, status, apparatus prefix, station area and municipality. There are also a page per station and per unit, a history page with analytics, dark, light and system themes, and a phone layout that switches between LIST, MAP and STATION.
+
+Two small rules run through the UI. Colour is never the only cue: every category has a short text code and a glyph as well. And unit information is assignment data from CAD (computer-aided dispatch, the dispatch center's own system): a unit shown on an incident is assigned to it, and the app does not claim a GPS position for any apparatus.
+
+## How it works
+
+```{mermaid}
+%%| fig-cap: "Diagram: the back end is one process. One loop polls one adapter, and every incident a browser receives passes through the privacy step first."
+flowchart TB
+  AD["Source adapter (mock today)<br/>returns the complete active set"] --> LOOP["Poll loop<br/>no overlap · backoff · source health"]
+  LOOP --> CD["Change detection<br/>added · changed · closed"]
+  CD --> DB[("Repository<br/>PostgreSQL or memory")]
+  CD --> OUT["outbound()<br/>privacy transform, then wire format"]
+  DB --> OUT
+  OUT --> REST["REST<br/>incidents, history, analytics,<br/>hydrants, health"]
+  OUT --> SSE["SSE<br/>snapshot, then change sets"]
+  REST --> WEB["Browser<br/>Next.js · React · Leaflet"]
+  SSE -. "not used by the front end yet" .-> WEB
+```
+
+### One canonical model
+
+Every source adapter normalizes into one model, `Incident` in [`models.py`](https://github.com/velezf/mcfrs-incidents/blob/main/api/mcfrs_api/models.py). The UI and the database never see a source-specific shape, and the TypeScript types in the front end mirror the model field for field. An incident has an id of the form `<source>:<upstream id>`, one of seven statuses, one of seventeen categories derived from the call-type text, a location, and a list of unit assignments with each unit's home station inferred from its designator.
+
+A few fields carry rules in their definitions. The category is for icons and filters only and is never to be trusted for anything safety-critical. The talkgroup is filled only when the source supplies it and is never invented. The original upstream record is kept server-side for diagnostics and is excluded from the incident's wire format.
+
+### One process, one adapter
+
+One process runs one poll loop against one adapter, and browsers never poll the upstream. The loop cannot overlap itself: a poll asked for while one is in flight returns nothing. On failure it backs off exponentially, capped at eight times the interval (fifteen seconds by default), and every poll is recorded.
+
+The [adapter contract](https://github.com/velezf/mcfrs-incidents/blob/main/api/mcfrs_api/adapters/base.py) is short. `fetch_active()` returns the complete current set of active incidents, already normalized, not a delta. A partly bad payload must not raise: the adapter skips the bad record, reports it, and returns the rest. Everything source-specific (endpoint, authentication, field meanings) lives inside the adapter and runs only on the server.
+
+### Closed, never deleted
+
+Because an adapter returns the whole active set each time, change detection is a pure comparison of two snapshots. An incident in the new snapshot and not the old one is added. One whose meaningful fields differ is changed, where meaningful means status, call type, address, coordinates, units and their statuses and a few more; churn in the raw record does not count. An incident in the old snapshot and missing from the new one is marked closed with a closing time. Nothing is deleted: closed incidents are what the history and analytics pages are built from.
+
+On startup the service first restores the last known active set from storage. An incident that ended while the service was down is therefore closed on the next poll instead of being forgotten, and there is a test for exactly that case.
+
+### Honest source health
+
+The top bar's source indicator has four states: starting, connected, delayed and down. A failed poll makes the source delayed; once the last success is older than four poll intervals it is down. Staleness is also re-evaluated every time health is read, so a "connected" that has gone stale reads as delayed even if no poll has run to change it. A storage failure is reported in the same place and does not stop the feed.
+
+### Privacy on the server
+
+Every incident that leaves the server goes through one function: the privacy transform first, then the wire format. There are two modes. Member mode, the default, passes incidents through. Public mode drops the raw upstream record for every incident, and for medical calls it also reduces the address to its block by default (the repository's own example turns "12345 Example Farm Rd" into "12300 blk Example Farm Rd"), removes the cross street, and snaps the coordinates to a grid of about 200 m so that a sensitive point is not a rooftop. The hydrant lookup uses the coordinates the client is allowed to see, not the true ones.
+
+The browser talks only to the Next.js server, which forwards `/api/*` to the Python service, so no upstream credential ever reaches a browser.
+
+### Server-sent events
+
+Server-sent events (SSE) are one long-lived HTTP response that the server keeps writing to. The API's stream sends a full snapshot on connect, then each change set as it happens, and a health message when fifteen seconds pass with no change. The front end does not use it yet. It polls its own server every five seconds, and switching to the stream is the next step in the build sequence.
+
+### The mock adapter
+
+The mock adapter exists so that new, changed and closed incidents can be exercised without an upstream. It starts from 19 fixtures and then runs a simulation: incidents move from dispatched to responding to on scene (and transporting, for medical calls) to closed on timescales that depend on the category, working incidents sometimes gain a unit, and a new incident appears every 45 seconds by default. Municipalities and rough coordinates are real county places so the map looks right. Every address, incident number and unit assignment is invented, and the street names say so: Example Farm Rd, Test Ln, Placeholder Ct, Fictional Pl.
+
+All of its randomness comes from one seeded generator, so the same seed and the same clock readings give the same output. It was first written in TypeScript and then ported to Python so that the two produce the same sequence, which is why the port reproduces JavaScript's 32-bit integer arithmetic.
+
+### Stack
+
+| Layer | What | Notes |
+|---|---|---|
+| Back end | Python 3.12, FastAPI, Pydantic, SQLAlchemy 2, Alembic | Managed with `uv` |
+| Storage | PostgreSQL 16, or memory when no database is configured | In memory, history is lost on restart. One contract test is written to run against both |
+| Live updates | Server-sent events | Endpoint built; the front end still polls |
+| Front end | Next.js 16, React 19, TypeScript, Tailwind 4, zustand | A thin consumer of the API |
+| Map | Leaflet with marker clustering, OpenStreetMap tiles | Driven directly, without a React wrapper |
+| Tests | pytest and vitest | At the published commit the Python suite has 143 tests and the front end has 31, and both pass |
+| Packaging | Docker Compose: database, API and web | |
+| Desk display (designed) | NodeMCU ESP8266, 2.42" SSD1309 128×64 OLED, U8g2 | No firmware yet |
+
+: {tbl-colwidths="[20,40,40]"}
+
+## Reference data and hydrants
+
+![Screenshot with mock data, cropped to the map and the incident drawer. The gas leak at "700 Fictional Pl" is a mock incident pinned at real coordinates in Silver Spring. The five hydrants listed are real entries from the county's public GIS layer, the nearest to that point, with straight-line distances. Map © OpenStreetMap contributors.](../images/mcfrs-incidents/incident-drawer.jpg){fig-alt="A street map of Silver Spring with a popup reading GAS LEAK, 700 Fictional Pl, and beside it a details panel listing the incident number, status, location, four assigned units, a water supply section with five hydrants at 169 to 382 feet, communications, nearest stations and hospitals."}
+
+Much of what the dashboard shows does not come from the incident source at all.
+
+- **Stations and hospitals.** 43 station entries and 12 hospitals, kept as JSON with their provenance written down: county facilities pages, Wikipedia, the RadioReference wiki and OpenStreetMap among them. The apparatus roster was brought up to date on 2026-12-16 from the Firefighting Wiki's MCFRS page, and the caveats (a few coordinates good to about 100 m, units that only one source lists) are recorded per entry.
+- **Unit designators.** A designator such as PE701 is letters, a number and sometimes a suffix. The letters name the apparatus type and 7xx means county station xx. The parser's table of prefixes is configurable.
+- **Incident types.** The county publishes its *Incident Type and Response Plan Matrix* as a public sheet. One tab of it is shipped unchanged as a CSV: 576 rows, 574 codes, 529 descriptions, with the source, fetch dates and checksum recorded. The loader fails on a changed header instead of loading shifted columns. It was added on 2026-12-04 so that the transcription project can match dispatch radio against it; the dashboard keeps its own coarser categories.
+- **Streets.** An importer for the county's street centerline layer (about 50,000 segments and 9,000 names, with address ranges) and a check that answers two questions: is this street on the county's list, and is that number on it. The check answers and suggests; it never replaces what was said. Some real streets are missing from the county's list, so "not found" is a reason to look, not proof of a mistake. Nothing calls it yet.
+- **Hydrants.** The county publishes every hydrant as a GIS layer: 27,351 points. An import script loads it, and for fire-type calls the incident detail lists the five nearest hydrants within a mile and the map marks them. The distances are straight lines. This is a starting point for the first-due engine, not a substitute for the water-supply officer, and in rural parts of the county it may show none.
+
+## The source problem
+
+The build sequence had a third phase: a live source. It was to be an adapter for the Everbridge member portal (msend), a member-only alerting product. On 2026-11-17 that plan ended. The product's data may not be used outside the product, so it is ruled out on its terms of use, not merely unavailable. The adapter stays in the repository as a stub that raises "not implemented", and the decision record says it is never to be wired to real data.
+
+The repository's first decision record, still marked proposed, lists what is left. This is how it stood on 2026-11-17:
+
+| Source | Live? | Standing in the ADR |
+|---|---|---|
+| Dispatch as heard by the scanner | Yes, while the scanner has the radio | Primary candidate, gated at that date on an antenna and a speech-to-text bake-off. Gives units, call type and address parsed from dispatch voice |
+| Two county open-data sets of incidents by station | No | Candidate for history and analytics: counts per station area, not individual incidents. Fields and refresh rate not yet verified |
+| PulsePoint | Yes | Not pursued: there is no official API, and the unofficial one is reverse-engineered |
+| The county's incident maps page | Unknown | Unchecked |
+| Asking MCFRS or the county's open-data team for a feed | | Open: slow, and it costs a request |
+
+: {tbl-colwidths="[34,22,44]"}
+
+The proposed plan is a scanner-derived adapter: the [scanner](mcfrs-scanner.qmd) records each call, the [transcription project](mcfrs-dispatch-transcribe.qmd) turns the audio into structured dispatch events, and an adapter here turns those into incidents. Those two pages say where each piece stands now. The county data sets would be a separate, non-live import for history, in the same spirit as the hydrant import.
+
+The adapter contract is what kept this from being a rewrite. It is source-agnostic, so a different upstream drops in without touching storage, change detection or the UI. What does change is what the dashboard may claim. Incidents that come from voice carry addresses that were heard, not read from CAD. The ADR's answer is that the server-side privacy transforms apply, medical details are never shown, analytics will say plainly whether a count comes from the county's published summaries or from what the scanner heard, and a public deployment would need its own review before any scanner-derived address is published (the federal rule on divulging radio communications, 47 U.S.C. §605, is why).
+
+## Where it sits among the MCFRS projects
+
+By November the MCFRS work was several repositories handing data to each other, so [ADR 0002](https://github.com/velezf/mcfrs-incidents/blob/main/docs/adr/0002-system-architecture.md) fixed one picture of the flow and made this repository its home. The others each carry a short note on their own role and link back.
+
+```{mermaid}
+%%| fig-cap: "Diagram, redrawn from the canonical map in ADR 0002 of mcfrs-incidents (2026-11-17). Solid boxes and arrows were built at that date; dashed ones were planned."
+flowchart TB
+  SDR["apogee-sdr<br/>owns and schedules the dongle"]:::plan
+  DONGLE["RTL-SDR, one dongle<br/>time-shared between jobs"]
+  SCAN["mcfrs-scanner<br/>P25 control channel and clear voice"]
+  AUD["Live audio<br/>listening page"]
+  TX["mcfrs-dispatch-transcribe<br/>speech to text, then units,<br/>call types and addresses"]:::plan
+  REF["Reference data<br/>stations · hydrants"]
+  SOC["County open data<br/>history"]:::plan
+  NWS["NWS weather"]:::plan
+  INC["mcfrs-incidents (mock source)<br/>adapter, change detection, storage,<br/>privacy, REST and SSE"]
+  WEB["Web dashboard"]
+  DESK["mcfrs-desk-display<br/>ESP8266 · 128×64 OLED · six pages"]:::plan
+  SDR -.-> DONGLE
+  DONGLE --> SCAN
+  SCAN --> AUD
+  SCAN -. "per-call audio, control-channel events" .-> TX
+  TX -. "dispatch events" .-> INC
+  REF --> INC
+  SOC -.-> INC
+  NWS -.-> INC
+  SDR -. "on-air status" .-> INC
+  INC --> WEB
+  INC -. "ready-to-draw pages" .-> DESK
+  classDef plan stroke-dasharray: 6 4
+```
+
+The rule under the picture is that each repository owns the format of what it produces, and consumers cite that format instead of copying it. This one owns the incident model, the REST and SSE API, and the payload the desk display will read.
+
+The map also states rules that every piece has to follow. Two of them bear on this dashboard directly:
+
+- **The feed is intermittent.** The scanner shares one radio dongle (an RTL-SDR, a USB software-defined radio receiver) with other jobs, so it hears the air only during its own slots. Every consumer carries a last-heard time and shows the age of its data. Silence while the scanner is off the air is never read as "no activity", and no incident is closed by inference during that time.
+- **Inferred, not CAD.** Unit status and the link between a unit and an incident will come from voice and signalling. They are to be labelled as inferred, with their evidence.
+
+In the design all the server-side pieces run on `apogee-gs`, the Raspberry Pi 5 from the [rocket ground station](lora-radiorocket-v2.qmd).
+
+## The desk display
+
+The display's first decision record calls it the end goal for the MCFRS projects: a desk display in the style of my [Plane Spotter](https://github.com/velezf/esp8266-plane-spotter) build, an ESP8266 driving a small OLED and cycling through pages. The hardware is fixed as the same screen as the current Plane Spotter build, a 2.42" SSD1309 at 128×64 pixels, monochrome, on a NodeMCU ESP8266 with the U8g2 graphics library.
+
+It is design only. The repository holds a README, a status file and two proposed decision records. There is no firmware, and the server endpoint the device would read does not exist yet either.
+
+![Illustration of the design, not a photo and not firmware output: the six pages from the display's ADR 0001 drawn at the screen's 128×64 resolution, plus the off-air header. No firmware exists. Every value is invented and the street names are the mock adapter's. The arrangement inside each page is a sketch: the ADR fixes what each page contains, not where each field sits.](../images/mcfrs-incidents/desk-display-pages.png){fig-alt="Seven small black screens with white pixel text, labelled Active incidents, Station, Major incident 1, Major incident 2, Weather, System status, and one showing the header OFF-AIR 12m. Each has an inverted header line with the page name and a data age, then up to six short lines of text."}
+
+### A thin device and a smart server
+
+The server prepares every page and the device fetches one small payload and draws it. [ADR 0001](https://github.com/velezf/mcfrs-desk-display/blob/main/docs/adr/0001-desk-display.md) gives three constraints that led there. An ESP8266 has tens of kilobytes of usable heap, and TLS on it is slow and hungry for memory. A 128×64 screen holds about 21 to 25 characters by 7 or 8 lines, one of which is a header. And the feed behind it is intermittent by design.
+
+So the endpoint (its name is still provisional) returns ready-to-draw page records: a header, a few short lines, a data-age field and a skip flag, at a target of a few hundred bytes per page and under 2 KB in total. Filtering, truncating text to the character budget, the station logic, the major-incident rule and the weather all happen on the server. The device polls over plain HTTP on the local network with no TLS, rotates through the pages with a configurable dwell, and leaves out any page marked skip so the rotation has no empty screens. The only things it draws from its own knowledge are its Wi-Fi signal, free memory and uptime.
+
+The second decision record draws the boundary: the device never talks to the scanner, the transcription service, the weather service or any other upstream, and it does not decide what is major, what is stale or which station to show. If it ever needs data the payload does not carry, the payload is extended on the server; the device does not get a second source.
+
+| # | Page | What it shows | Rule |
+|---|---|---|---|
+| 1 | Active incidents | One line per incident: call type, short address, first unit. Newest first, with sub-pages if more than fit | All open incidents county-wide |
+| 2 | Station | Each unit at the focus station: status, current incident, transfers in and out | The focus station is the server's configurable setting. Units moved in to cover are listed; home units moved out show where they went |
+| 3 | Major incident 1 | Type, address, elapsed time, battalion chiefs, unit count, working talkgroup | Major means at least one battalion chief is assigned. Oldest major first |
+| 4 | Major incident 2 | Same layout | Shown only while two or more majors are open |
+| 5 | Weather | Current conditions, a short forecast, active National Weather Service alerts for the county | Fetched by the server |
+| 6 | System status | Which job has the radio dongle, the last dispatch heard and its age, transcription backlog, server health, and the device's own Wi-Fi signal, memory and uptime | Device fields are drawn locally |
+
+: {tbl-colwidths="[5,17,43,35]"}
+
+Box alarms are always major under that rule, because by MCFRS protocol a box is dispatched with two battalion chiefs. The dashboard's own MAJOR badge uses a different test today (category severity, six or more units, or an alarm level past the first), computed in the browser. The display's rule is the one in its ADR.
+
+The staleness rules from the system map apply to every page. Each page shows the age of its data. When the scanner is off the air, the header shows an OFF-AIR marker and the time since it last heard anything. And unit status on the Station page is inferred: "available" means "not seen assigned since last heard", and it is to be labelled that way.
+
+Three alternatives are recorded. Having the device call upstream services itself was rejected: too much JSON and TLS for an ESP8266, and the business rules would be duplicated in firmware. A bigger or colour display would give more room, but I chose to match the Plane Spotter, with a note to revisit if pages 2 and 3 cannot fit. An ESP32 has more memory and easier TLS, and is not needed if the server does the work.
+
+## What went wrong, and what it taught
+
+**The source I planned around was not one I could use.** Phase 3 was written around a product whose terms do not let its data leave it. That left the phase without a source: as of 2026-12-16 the dashboard has a tested pipeline and nothing real to put through it. The system map now keeps a list of ruled-out sources so that they are not proposed again.
+
+**The back end was written twice in one day.** The first version, on 2026-09-03, had its server code, parsers and mock adapter in TypeScript inside the Next.js app, with 107 tests. I asked for the back end to move to Python the same day, because Python is what I know from [FreezingSaddles](freezingsaddles.qmd). The parsers and the mock adapter were ported one for one and the React UI stayed, now as a consumer of the Python API. Prisma, the TypeScript database layer, was tried and removed in that move, and the repository's notes warn that a leftover capitalized `Incident` table in a development database is its residue.
+
+**A map with no markers.** In development React mounts components twice. The map component recreated its Leaflet map on the second mount while its cache of markers still pointed at the dead one, so no incident markers showed. The fix was to clear the cache when the map is torn down. The same commit fixed a state selector that returned a fresh array on every call and so re-rendered forever.
+
+**An empty data set.** The county's open-data hydrant set is empty. The working source is the county's GIS feature service, which hands out its 27,351 points 2,000 at a time.
+
+**Data files that did not ship.** The packaging tool leaves data files out of an installed copy of a Python package unless they are declared. When the incident-type table was added in December, it came with a test that they are declared, and the fix also covered the station and hospital files, which had been missing from an installed copy in the same way. The result was checked in a built package.
+
+## Open items
+
+- **A live source.** The scanner-derived adapter is not written, and it depends on the scanner and transcription projects. It also has to reconcile two rules that are both on the record: the adapter contract treats absence from a snapshot as closed, and the system map says nothing is closed by inference while the scanner is off the air.
+- **The cheaper checks from ADR 0001.** Recording the fields, granularity and real refresh rate of the two county data sets, and checking the county's incident maps page for a live layer, were listed as unblocked next steps on 2026-11-17. The repository does not record them as done.
+- **Server-sent events in the browser.** The endpoint exists; the front end still polls.
+- **Planned features.** Alerts, an ops-board mode, a communications view, the admin page and finishing the installable-app (PWA) setup. The ops, communications and admin pages exist as placeholders.
+- **The street check has no caller yet.**
+- **The desk display, all of it.** In order: the device endpoint, built against the mock adapter; the firmware; deploying the server on `apogee-gs`; then switching the source from mock to scanner-derived, which should not change the device. Its ADR also lists open questions: how unit transfers are phrased on the dispatch talkgroup, how battalion chief units are designated, whether the endpoint needs a device token, which weather zone stands for "the county", and where the dongle's schedule will be published.
+- **Decisions still marked proposed.** All four decision records across the two repositories.
+
+## Links
+
+- Repositories: [mcfrs-incidents](https://github.com/velezf/mcfrs-incidents) · [mcfrs-desk-display](https://github.com/velezf/mcfrs-desk-display). Both are source-available under the Business Source License 1.1, which permits personal, non-commercial production use and converts each version to Apache 2.0 four years after it is published.
+- Decision records, dashboard: [0002 system architecture](https://github.com/velezf/mcfrs-incidents/blob/main/docs/adr/0002-system-architecture.md)
+- Decision records, desk display: [0001 design](https://github.com/velezf/mcfrs-desk-display/blob/main/docs/adr/0001-desk-display.md) · [0002 system context](https://github.com/velezf/mcfrs-desk-display/blob/main/docs/adr/0002-system-context.md) · [status](https://github.com/velezf/mcfrs-desk-display/blob/main/docs/RESUME.md)
+- Code worth reading first: [the incident model](https://github.com/velezf/mcfrs-incidents/blob/main/api/mcfrs_api/models.py) · [the adapter contract](https://github.com/velezf/mcfrs-incidents/blob/main/api/mcfrs_api/adapters/base.py) · [change detection](https://github.com/velezf/mcfrs-incidents/blob/main/api/mcfrs_api/services/change_detection.py) · [the privacy transform](https://github.com/velezf/mcfrs-incidents/blob/main/api/mcfrs_api/services/privacy.py)
+- [Where the reference data comes from](https://github.com/velezf/mcfrs-incidents/blob/main/api/mcfrs_api/data/README.md)
+- Related pages: [MCFRS scanner](mcfrs-scanner.qmd) · [dispatch transcription](mcfrs-dispatch-transcribe.qmd)
+- Not mine: map data and tiles from [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, drawn with [Leaflet](https://leafletjs.com/); hydrants and streets from Montgomery County's public GIS services; incident types from the county's public response plan matrix; station and apparatus details from the sources listed in the reference data notes.
