@@ -1,0 +1,316 @@
+---
+title: "MCFRS Dispatch Transcribe"
+description: "Turns fire and rescue dispatch radio calls into structured dispatch events: per-call audio from my scanner, self-hosted speech-to-text, then Claude reads the transcript text and code checks every field against closed lists. The best off-the-shelf engine found 62 % of the units on 39 test calls, so the current work is training a speech model on the project's own corrected dispatch audio. The service and the event format are not built yet."
+date: "2026-12-17"
+categories: [speech-to-text, machine learning, Python, Raspberry Pi, AWS, radio, Claude]
+image: ../images/mcfrs-dispatch-transcribe.jpg
+---
+
+## Overview
+
+Montgomery County (MD) Fire/Rescue dispatches its calls by voice, on an unencrypted radio talkgroup broadcast in the clear. My [scanner](mcfrs-scanner.qmd) on `apogee-gs`, the Raspberry Pi 5 that is also the rocket ground station, already decodes that talkgroup and saves one audio file per transmission. This project is meant to turn each of those files into a structured dispatch event: the units, the call type and the address, in a form the [incidents dashboard](https://github.com/velezf/mcfrs-incidents) can read.
+
+The design is three steps. A self-hosted speech-to-text engine writes a transcript. Claude Haiku pulls the fields out of the transcript text. Code then checks each field against a closed list: the unit roster, the call types, the county's addresses. A field that fails its check is marked unmatched, never guessed.
+
+It is not finished, and most of this page is about what happened when we measured that design instead of assuming it. On clean text the matching step now finds 59 of 62 units. The speech-to-text step does not work well enough: the best of nine engine-and-machine combinations found 62 % of the units on my test calls. So since 2026-12-04 the work has been training a speech model on the project's own corrected audio, and working out how much care the labels and the measurements need before a training result means anything.
+
+The project was built with [Claude Code](https://claude.com/claude-code) working in the repository alongside me; every commit in it carries a co-author trailer naming a Claude model. The division of labour is written down in the repo. The decisions in its records are mine, each with its date. The corrections that become the trusted labels are mine. I create the cloud identity and paste its policies myself, and every GPU launch needs my approval. Claude Code drafted the code, the tests and the decision records, and ran the machines under that protocol. Where this page says "we", that is who it means.
+
+Three things to say early. The project is not affiliated with Montgomery County or MCFRS. Encrypted traffic is never decoded: the scanner mutes it upstream, so it is never in the training audio. And the scope is dispatch only. Fireground traffic is too conversational and noisy to parse this way; it is a later round that waits until dispatch reaches the bar.
+
+::: {.callout-note}
+## Status, 2026-12-17
+Not finished, and nothing runs as a service. As the repository stands at its 2026-12-17 commit: matching is built as a library function and passed one live check with invented transcripts. The engine bake-off ended on 2026-12-04, with the best engine finding 62 % of units. Two training rehearsals for `qwen3-asr-p25-0.6B-mcfrs` ran on 2026-12-14 and 2026-12-15; each roughly halved the starting model's word errors on a small set of held-out calls, on one seed. The bake-off of training recipes was planned for about 2026-12-19 and had not run. No trained model has been scored on the test days. The service and the dispatch event format are not built.
+:::
+
+## How it is meant to work
+
+```{mermaid}
+%%| fig-cap: "The designed path from a dispatch call to an event. Matching exists as a library function and the engines run from the bake-off harness. The service that would join them, and the event format the incidents dashboard would read, are not built (dashed)."
+flowchart LR
+  SC["Scanner on apogee-gs<br/>one WAV + JSON<br/>per transmission"] --> STT["Speech-to-text<br/>self-hosted,<br/>no cloud service"]
+  STT --> CL["Claude Haiku<br/>reads the text,<br/>never audio"]
+  CL --> CK["Code checks<br/>every field against<br/>closed lists"]
+  CK -.-> EV["Dispatch event<br/>for the dashboard<br/>(not built)"]
+  style EV stroke-dasharray: 5 5
+```
+
+What makes this tractable at all is that a dispatch is read in a set order: the place and address, the cross street, the call type and its medical level, the units, the talkgroup they should respond on, the box area (the numbered fire box the address falls in), and last the time of day. The matching step leans on that order.
+
+The repo's tests show the shape with an invented example. Every transcript and address in the tests is invented; none is a real call. The middle column is garbled the way speech-to-text garbles numbers and street names, and the right column is the reply a fake API returns in the test, not the output of a model.
+
+| Field | As the invented transcript has it | What comes back |
+|---|---|---|
+| address | Twelve oh four example rode | 1204 Example Road |
+| cross street | sample lane | Sample Lane |
+| call type | chest pain | CHEST PAIN |
+| level | A L S one | ALS1 |
+| units | medic seven oh two, engine seven fourteen | M702, E714 |
+| assigned talkgroup | seven alpha one | 7A1 |
+| box area | seven twelve | 712 |
+| time | fourteen thirty two | 1432 |
+
+In that test the level, the assigned talkgroup and the time come back checked. The address, the cross street and the box area come back marked "unchecked", because the lists to check them against did not exist yet.
+
+## The rules it works under
+
+These are written in the repo's README and working rules, and several are enforced by tests.
+
+- **No cloud speech services.** The engines are self-hosted, on premises or in our own AWS account. Managed services such as Amazon Transcribe are ruled out by name. The audio is county dispatch traffic, and a third-party service would see all of it.
+- **Only text goes to Claude, never audio.** The README puts it as "Only transcript text goes to Claude", "never audio". The working rules give the full list: the transcript text, the talkgroup name, the reference lists, the hour and minute a transmission ended (no date, no seconds), and candidate places and addresses drawn from the project's own count of past call locations. Radio IDs and control-channel data are never sent. A test checks the exact HTTP request.
+- **Real call audio and transcripts are never committed.** Dispatch audio contains real addresses and sometimes patient detail. Recordings, transcripts and labels live in a gitignored folder and never enter the repo, and every harness command refuses to write into a git work tree unless git ignores the path. The tests use invented transcripts and synthetic audio only. For the same reason there is no call content anywhere on this page.
+- **Radio IDs stay on compute I control.** The harness gives each clip a new ID and copies only an allowlist of fields, so what goes to a GPU machine carries no radio ID, and none is ever sent to Claude.
+- **Claude still sees transcript text**, which means addresses and sometimes patient detail. I accepted that on 2026-11-30 and it is recorded in ADR 0005. For a deployment that is not mine, the proposed default (ADR 0006) is to reach Claude through Amazon Bedrock in the deploying organisation's own account.
+
+## The transcript is not the product
+
+A speech engine returns a string of words. The dashboard needs fields. [ADR 0005](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0005-matching-with-claude.md) is the decision about the step in between, and its title is the design: Claude Haiku reads the transcript, code checks every field.
+
+Haiku is given the transcript and the closed lists and returns the fields as JSON, using structured outputs so the reply always parses. Then code checks each one. A unit must be a known unit type with a number. A call type must be in the county's table. A talkgroup must be in the scanner's table. The unit and call-type tables come from the incidents project as a pinned dependency, not a copy. The address was meant to resolve to a county address point. A field that fails is marked unmatched and keeps what was said. The ADR's sentence for why this matters: Haiku "cannot add a unit or address that does not exist; it can still pick the wrong real one, which is what the bake-off measures."
+
+The alternatives were code-only rules (free and deterministic, but they lose any field mangled in a way the rules did not anticipate), a local language model on the Pi (it would compete with the scanner for four cores), and a self-hosted one in the cloud (cost and upkeep far above Haiku for this volume). The code-only checks were kept as the validator.
+
+Matching was built on 2026-12-02 as a library function, with 51 tests against invented transcripts and a fake API, and one live check on the Pi with invented transcripts. It has no service around it yet: no retry queue, no systemd unit.
+
+My first expectation, written into ADR 0001, was that matching would decide accuracy more than the choice of engine. The bake-off below corrected that in both directions. First, matching lost fields on perfect text: on my own reference transcripts the first matcher misfiled 24 of 79 units, 13 of them the talkgroup read as a unit. The instructions had the order of a dispatch wrong. With the order fixed and the county's 404 incident types in place, it finds 59 of 62 units and 35 of 39 call types on the same references. Second, with matching working, what remained was the engines. The ADR's words: "the misses are speech-to-text on unit numbers, not matching."
+
+## The engine bake-off
+
+[ADR 0001](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0001-speech-to-text-engine.md) set the test before any engine ran: score what the dashboard needs, after matching, with raw word error rate reported alongside but not deciding.
+
+The corpus was 39 dispatch transmissions, 7.4 minutes of audio. I corrected one reference transcript per clip on a small page the harness serves. That page opens each clip with one engine's transcript as a draft, the engines take turns, and the page does not say which one drafted. Because a correction leans toward the draft's wording, the report does not score an engine on the references it drafted.
+
+### On the Pi, 2026-12-03
+
+Five engines ran on `apogee-gs` with the scanner's decoder running beside them. Each is scored on the 31 or 32 clips whose draft it did not write. The address is not scored.
+
+| Engine | Units found | Units named that were right | Call type right | Word error rate | Median seconds per call |
+|---|---|---|---|---|---|
+| Whisper `small.en` + prompt | 56.8 % (25/44) | 62.5 % (25/40) | 76.9 % (20/26) | 33.8 % | 51.87 |
+| qwen3-asr-p25-0.6B | 38.6 % (17/44) | 60.7 % (17/28) | 82.6 % (19/23) | 36.9 % | 21.06 |
+| Parakeet-TDT 0.6B v3, q8 | 36.2 % (17/47) | 85.0 % (17/20) | 68.0 % (17/25) | 42.4 % | 3.44 |
+| Qwen3-ASR-0.6B, stock | 31.1 % (14/45) | 70.0 % (14/20) | 63.6 % (14/22) | 46.4 % | 19.38 |
+| Whisper `base.en` | 19.5 % (8/41) | 34.8 % (8/23) | 52.0 % (13/25) | 63.1 % | 11.91 |
+
+No engine was good enough: the best found just over half the units. The ADR is plain that differences of one to three clips (call type) are noise at this size. All five kept up with dispatch volume on the Pi. Replaying 37.5 hours of the dispatch talkgroup through a single queue, a transcript was ready a median 57 seconds after the call ended with Whisper `small.en`, 22 seconds with qwen3-asr-p25-0.6B and 4 seconds with Parakeet-TDT 0.6B v3.
+
+### On AWS, 2026-12-04
+
+The second round ran the same 39 clips on rented machines, adding the models the Pi could not run. It was scored with the fixed matcher, and call type became the county's incident type, which is stricter than the dashboard categories used the day before. So this table is not comparable with the Pi table. The truth here is 58 units and 34 scored call types.
+
+![Chart drawn from the AWS dispatch round table in ADR 0001. 39 dispatch transmissions and 58 reference units, one run per engine and machine, scored after matching.](../images/mcfrs-dispatch-transcribe/bakeoff-aws-round.png){fig-alt="Two bar charts side by side for nine engine and machine combinations. Units found ranges from 62.1 percent for Whisper large-v3-turbo with a prompt on a CPU machine down to 22.4 percent for Whisper base.en. Units named that were right ranges from 76.6 percent down to 34.2 percent."}
+
+| Engine (machine) | Call type right | Word error rate | Median seconds per call |
+|---|---|---|---|
+| Whisper `large-v3-turbo` + prompt (`c8g.4xlarge`, per call) | 67.6 % | 30.4 % | 81.1 |
+| Whisper `large-v3-turbo` + prompt (`g4dn.xlarge`) | 64.7 % | 33.4 % | 0.42 |
+| qwen3-asr-p25-0.6B (`g6.xlarge`) | 67.6 % | 34.0 % | 1.64 |
+| Whisper `large-v3-turbo` + prompt (`g6.xlarge`) | 55.9 % | 33.5 % | 0.26 |
+| Whisper `small.en` + prompt (`c8g.4xlarge`) | 64.7 % | 32.3 % | 17.0 |
+| Parakeet-TDT 0.6B v3 (`g6.xlarge`) | 55.9 % | 40.7 % | 0.13 |
+| Qwen3-ASR-1.7B (`g6.xlarge`) | 58.8 % | 39.5 % | 1.54 |
+| Qwen3-ASR-0.6B, stock (`g6.xlarge`) | 44.1 % | 47.0 % | 1.42 |
+| Whisper `base.en` (`g6.xlarge`) | 38.2 % | 65.9 % | 0.19 |
+
+What the round found, with the caveats the ADR records:
+
+- **Still not good enough.** The best engine found 62.1 % of units (36 of 58).
+- **Training on radio helps.** qwen3-asr-p25-0.6B is a community fine-tune of Qwen3-ASR-0.6B on P25 radio calls. P25 is the digital radio standard the county's system uses, and its voice is squeezed through a 2.45 kb/s vocoder that general speech models handle poorly. Same size, same clips: 30 units against 19 for the stock model, 23 call types against 15, word error rate 34 % against 47 %.
+- **Speed on a GPU is solved.** Every engine is under 2 seconds per call there.
+- **One result is unexplained.** The same Whisper model found 36 units run per call on the CPU machine and 33 and 30 behind a server on the two GPUs. The decoding settings or the prompt may differ. Not checked.
+- **Two machines never ran.** The fractional-GPU types were refused for lack of capacity about 60 times each, once a minute. Whether each engine would fit on them was inferred from memory use on the whole GPU, not run. The ADR also notes that availability is itself a finding.
+- **The matcher model matters on garbled text.** On 28 references where all three models ran, Claude Opus found 31 more units than Haiku out of 172 from the engines' transcripts, about 18 points, at higher precision. That run was stopped part-way, at 134 of 195 transcripts, when I ended the bake-off.
+- **The word error rates carry a known quirk.** On 2026-12-13 we found that the bake-off's normalisation joins numbers across a comma, so a unit number and the number after it can be read as one. It is the same for every engine, so the comparisons hold, but it hides some number errors.
+
+I ended the bake-off that day. The repo's status line for it: the best engine finds 62 % of units against a 99 % bar.
+
+## Deciding to train
+
+[ADR 0009](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0009-train-qwen3-asr-mcfrs.md), accepted 2026-12-04, is the decision to stop testing off-the-shelf engines and train one. The model is named `qwen3-asr-p25-0.6B-mcfrs`. It is fine-tuned from [`trunk-reporter/qwen3-asr-p25-0.6B`](https://huggingface.co/trunk-reporter/qwen3-asr-p25-0.6B), keeping that model's name, which is itself a fine-tune of [`Qwen/Qwen3-ASR-0.6B`](https://huggingface.co/Qwen/Qwen3-ASR-0.6B). Both are Apache-2.0, and Qwen ships a fine-tuning script under the same licence. Fine-tuning Whisper `large-v3-turbo`, the best untrained engine, is the recorded fallback if this stalls.
+
+The bar is written down before any training run:
+
+- Precision of at least 99 % on what the system reports for units, call type, assigned talkgroup and time, measured on a frozen test set after matching.
+- A call the system cannot vouch for is flagged, not guessed.
+- Recall and the share of calls flagged are reported beside it.
+- Until the bar is met, everything the system shows is marked unverified.
+
+A later record adds the arithmetic: showing 99 % precision takes about 300 reported decisions with no error, or 470 with one. Nothing measured so far speaks to 99 %.
+
+### Labels in two tiers, one style
+
+![The project's own process diagram, copied from the repository (`docs/images/dispatch-process.png`). Colours mark where each step runs.](../images/mcfrs-dispatch-transcribe/dispatch-process.png){fig-alt="Flow diagram titled From radio to trained model. Seven numbered steps: collect, select, transcribe on a GPU, merge three transcripts into one draft, correct by a person, train qwen3-asr-p25-0.6B-mcfrs, and score against held-out gold. Drafts that pass the checks become silver labels, corrected calls become gold labels, and held-out days are used only to score."}
+
+Training needs labelled audio, and the repo describes the labelling as a loop of seven steps.
+
+1. **Collect.** A daily timer on the Pi copies every transmission on the dispatch talkgroup into an archive before the scanner's 7-day prune. Collecting has a hard stop on 2027-01-29, "so audio is not collected indefinitely". The estimate for those eight weeks is about 20,000 dispatch-length calls and 60 hours.
+2. **Select.** Calls of 8 seconds or longer go to the labelling corpus. Transmissions of 2 to 8 seconds are kept separately.
+3. **Transcribe.** Three engines transcribe each call on a GPU machine in AWS: Whisper `large-v3-turbo` with the vocabulary prompt, qwen3-asr-p25-0.6B and Parakeet-TDT 0.6B v3. On the first batch of 938 calls they took 0.28, 1.71 and 0.15 seconds per call.
+4. **Merge.** Claude Opus merges the three transcripts into one draft, written in the project's style and given the closed lists. Only text reaches Claude here too.
+5. **Correct.** The correction page plays each clip, opens with the merged guess as the draft, shows each engine's transcript beside it, and saves the result as a gold label. In the repo's words, gold is "Frank's corrections in the app".
+6. **Train** `qwen3-asr-p25-0.6B-mcfrs` on gold and checked silver, never on held-out days.
+7. **Score** against held-out gold. The held-out days are used only to score.
+
+The two tiers are gold and silver. Gold labels are my corrections. Silver labels are the machine's merged drafts, and a silver label may train only when checks pass.
+
+The style guide is one file, and its rule behind the rules is "Write what was said, in a fixed written form." Not what was meant: a dispatcher's slip and correction are both written. Not what is likely: a word that cannot be heard is marked `[?]`, and a label containing that marker is not trained on. The written form is fixed, digits and spelling and capitals, because, as the guide says, a model trained on two spellings of one thing learns neither.
+
+Whole days are held out, not random calls. The split unit is the shift day, 07:00 to 07:00 Eastern, so that a repeated dispatch or one dispatcher's shift cannot leak from training into the test. As of the 2026-12-17 commit, three shift days are test days and three are dev days. Two of them were picked for the weekday before any of their calls was corrected, and no check or prompt was tuned on them.
+
+The repo's count as measured on the evening of 2026-12-16:
+
+| | Count |
+|---|---|
+| Label corpus | 4,525 calls of 8 s or longer, 4,062 shorter transmissions, three engines' transcripts each |
+| Gold labels | 100 on training days, 108 on dev days, 192 on test days |
+| Usable gold | 90 train, 91 dev (100 wanted), 167 test (200 wanted) |
+| Silver labels that may train | 1,352 calls, about 4.85 hours |
+
+### Which machine labels may train
+
+The first checks decide from the label alone, with no request to any service: the text has no `[?]`, it names at least one unit and every unit it names is on the apparatus roster, and it ends with a four-digit time within two minutes of the clock when the transmission ended. Later a dispatch that ends at the box area was allowed too, because dispatchers sometimes leave the time out.
+
+What the checks are worth was measured against gold, and the first measurement flattered them. On 124 gold calls, drafts that passed were at 2.6 % word errors. But the gold had been corrected from those same drafts. Merging the same calls again, so that the drafts were not the ones the gold was made from, put passing drafts at 4.5 % and all drafts at 7.5 %. The ADR's summary: "better than unfiltered, not near gold."
+
+![Chart drawn from measurement 3 in ADR 0013: 83 usable gold calls outside the test day, 126 gold units, counted 2026-12-13. A one-off count, not the repository's scorer, and the gold was corrected from merged drafts, which favours the merge.](../images/mcfrs-dispatch-transcribe/precision-against-coverage.png){fig-alt="Scatter chart of unit precision against the share of gold units found. Single engines: Parakeet-TDT 0.6B v3 at 33 percent found and 68.3 percent precision, Whisper large-v3-turbo at 40 and 68.0, qwen3-asr-p25-0.6B at 57 and 87.8. The merge of the three reaches 90 percent found at 94.2 percent precision. Requiring that one engine wrote the same unit gives 65 and 97.6; requiring two engines gives 40 and 98.0. A dashed line marks the 99 percent bar."}
+
+That chart is the shape of the bar. Precision is bought with coverage, by reporting only what independent readings agree on, and even the strictest agreement here stops short of 99 %. The merge has a ceiling of its own. In a count on 124 gold calls, of 220 wrong or missing words in the drafts, 153 were in no engine's transcript, so no merge could have written them. The limit is the engines.
+
+Two more things the labels taught:
+
+- **Silence needs an answer.** qwen3-asr-p25-0.6B writes one and the same sentence of small talk where there is no speech: on all 15 calls of 8 seconds or more that the merge read as empty, and on 290 of 4,283 shorter transmissions. ADR 0014, accepted 2026-12-17, makes calls without speech train on writing nothing. No training run has used one yet.
+- **The gold has not been checked blind.** The plan includes transcribing 30 held-out calls from the audio alone and comparing them with the corrected labels. It is still on the list.
+
+## The model card was a lead, not a recipe
+
+The first draft of the training plan took its recipe from the starting model's card. [ADR 0013](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0013-training-recipe-and-label-practice.md) is the second draft, accepted 2026-12-13 after three independent reviews of the first. It separates what was measured, what was read at the source, and what was not found.
+
+What was measured before training anything:
+
+- **The card says the audio encoder was frozen. The weights say otherwise.** Compared tensor by tensor with `Qwen/Qwen3-ASR-0.6B`, the audio-encoder weight matrices sampled differ from the base in 26 %, 33 % and 75 % of their values, the same order as the text side. A frozen tensor would be identical. The parameter counts on the card do not match the model either.
+- **Our recordings do not carry the tones the card's filters remove.** Across 400 clips the spectrum at the three notch frequencies stands 0.1 to 0.3 dB over its neighbourhood, and the notches would take about 725 Hz out of a 3,100 Hz band.
+- **The card's silence threshold would drop real dispatches**: 31 of 400 of our calls fall under it.
+- **Held-out gold was too thin to rank training runs.** With about 40 usable gold calls on a day, a difference under about 0.9 points of word errors was noise, and the same system scored 4.8 % on one held-out day and 9.3 % on another. Days differ more than runs would.
+
+So the plan changed shape. ADR 0009 had taken its training lines from the card: train the text decoder only, with the audio encoder frozen; 2 to 3 epochs; the card's audio filtering at training time and live. ADR 0013 replaced each. Freezing became an arm to compare, not a default. Runs are a fixed count of optimizer steps, compared at the same number of updates, with seeds, by paired bootstrap over calls. The card's audio filtering is to be measured against raw audio before it is used, a comparison that is not written yet. And before any of it, gold comes first, on more days, because no comparison may be read on one day. One primary measure is named in advance: unit precision at the coverage a run reaches.
+
+A review of the training job the next day found two more things in the fine-tuning script itself:
+
+- **Padding.** The script masks the loss by position, which holds only with padding on the right, and the processor pads on the left. A reviewer ran the real collator: rows meant to supervise 8, 10 and 4 tokens supervised 62, 10 and 123. Our launcher now pads on the right while training and stops a run if a batch still starts with padding.
+- **Precision.** The script trains the weights directly in bfloat16. In a simulation, 86 % of single-step updates at a learning rate of 2e-5 rounded away. Whether that costs accuracy on our calls was not shown, so precision became an arm of the experiment, not an assumption.
+
+After the first rehearsal I decided the rule for everything that follows. The reference recipe is Qwen's own at a pinned commit, with nothing frozen, plus the two changes shown to be necessary: right padding, and float32 weights. Anything else is a departure, and a departure must win a bake-off: three seeds, every non-test gold day as a fold, a paired interval against the reference, and a tie keeps the reference.
+
+## Two rehearsals
+
+A rehearsal here means a short run that tests the path, not the model. Both are written up in full in the repo, with every number, failure and lesson.
+
+### 2026-12-14, run `mcfrs-asr-1`
+
+One `g6.xlarge` (an NVIDIA L4, 22 GB usable), with a 180 minute cap. 699 training calls, 2.54 hours: 43 gold and 656 checked silver. Scored on the 85 gold calls of two dev days (125 gold units, 1,720 words), before matching, one seed per arm, audio encoder frozen in every arm.
+
+![Chart drawn from the arms table in `docs/rehearsal-2026-12-14.md`. 85 gold calls on two dev days, one seed per arm, scored before matching. Lines are the scorer's 95 % intervals. The test days were not scored.](../images/mcfrs-dispatch-transcribe/rehearsal-2026-12-14.png){fig-alt="Three dot plots with intervals for five arms. Word errors: the starting model at 18.6 percent, the four trained arms between 8.9 and 9.4 percent. Unit coverage: 67.2 percent for the starting model, 94.4 to 97.6 percent for the trained arms. Unit precision: 93.3 percent for the starting model, 96.7 to 100 percent for the trained arms, with overlapping intervals."}
+
+| Arm | Unit precision | Unit coverage | Word errors |
+|---|---|---|---|
+| baseline (the starting model) | 93.3 %, 84 of 90 | 67.2 % | 18.6 % |
+| `bf16-2e5` | 98.3 %, 118 of 120 | 94.4 % | 9.2 % |
+| `bf16-2e5-b4` | 97.5 %, 118 of 121 | 94.4 % | 9.4 % |
+| `fp32-2e5-b4` | 96.7 %, 119 of 123 | 95.2 % | 9.0 % |
+| `fp32-5e6-b4` | 100 %, 122 of 122 | 97.6 % | 8.9 % |
+
+The arm names give the weights' precision (`bf16` for bfloat16, `fp32` for float32), the learning rate (2e-5 or 5e-6) and, with `b4`, batch 4 for 600 steps in place of batch 8 for 300.
+
+What the numbers say, and do not:
+
+- **The path works end to end**, for the first time on a GPU: setup, the gates, training through Qwen's script, serving a checkpoint, scoring on the Pi.
+- **Training helps, on both dev days.** Word errors fall by 9.2 to 9.7 points and unit coverage rises by 27 to 30.
+- **The trained arms cannot be told apart.** Their word error rates lie within 0.5 points and the precision differences rest on 0 to 4 wrong units.
+- **One arm made no unit error in 122.** That is one seed, and far short of the 300 decisions the plan asks for before anything is said about 99 %.
+- **Part of the gain is house style.** Most training labels are checked silver from the same merge the dev gold was corrected from, and the scorer rewards the style.
+- **No arm was the reference recipe.** All of them froze the audio encoder.
+
+The run also failed in instructive ways. A float32 arm ran out of GPU memory at step 3 of 300, although its memory gate had passed: the gate measured one optimizer step, and memory grows after the first. The instance then sat idle for 35 minutes because nothing told anyone the driver had stopped. Copying 670 MB of audio from the Pi through my laptop to the instance took 6 to 8 minutes, repeated for every arm, against 4 to 7 minutes of actual training.
+
+### 2026-12-15, run `mcfrs-asr-2`
+
+The second rehearsal tested what the first one decided: the reference recipe, on a `g6e.xlarge` (an NVIDIA L40S, 46 GB), so that memory picks neither the batch nor the precision. 1,059 training calls, 3.85 hours. Scored on the 49 gold calls of one dev day (70 gold units, 896 words), one seed, one fold.
+
+| Arm | Unit precision | Unit coverage | Word errors |
+|---|---|---|---|
+| baseline (the starting model) | 89.1 %, 41 of 46 | 58.6 % | 20.1 % |
+| reference recipe | 98.6 %, 69 of 70 | 98.6 % | 9.2 % |
+
+Every step passed with nothing repeated by hand, in 28 minutes from launch. The reference recipe's longest batch peaked at 27.5 GB, so it does need the larger card. The audio came from our own storage in 33 seconds. The repo's own caution on the table: "This is one seed on 49 calls. It shows the recipe runs and helps, not how it ranks."
+
+One finding changed how arms are compared. The same starting model, with identical weights, transcribed 17 of those 49 calls differently on this card than on the L4 the day before. Which difference between the two runs moves the transcripts was not separated. So arms are now compared only against a baseline from the same session and card type, and the bake-off plan transcribes one checkpoint twice in one session, to learn how much two identical models differ before reading any difference between arms.
+
+## Where the compute runs
+
+The Pi is the receiver. It is not where transcription has to run, and [ADR 0006](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0006-product-direction.md) (proposed 2026-12-03) makes that a rule: where the engines run is configuration, on premises or in a cloud account the deployment controls, and no design decision may assume the Pi's cores or memory. The same ADR widens the eventual goal from dispatch to the fireground, a running record of a working incident for a chief officer. That is a direction, not something built.
+
+One limit was learned the hard way. A four-thread speech-to-text job reset the Pi by under-voltage on 2026-12-05, which also took the scanner off the air. Since then the Pi never runs speech-to-text. Engines run on rented GPU machines, and if AWS is unavailable, labelling waits.
+
+A rented GPU bills by the hour whether or not the session that started it is still alive. [ADR 0007](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0007-aws-bakeoff-protocol.md) is the protocol for that, written and accepted before any machine started:
+
+- **Every launch ends itself.** The instance's shutdown behaviour is set to terminate, and a shutdown timer for the machine's time cap is set at launch, so it ends even if the session that started it dies. The cap does not move: a machine that reaches it is recorded as incomplete.
+- **Every launch is tagged** for billing and for the stop scripts, and the access policy refuses a launch without the project tag.
+- **A dedicated identity with a narrow policy**, which I create and apply myself. The policy file in the repo is the authority for what may be launched; allowing a dearer machine means editing that file and reviewing it like code.
+- **Instances hold no standing credentials.** They have no role of their own. When a job needs to reach our own storage, it is handed a one-hour credential.
+- **The disk is encrypted and deleted with the instance.**
+- **An end-of-session check** lists what is alive. It exits non-zero when something is, and also when AWS could not be asked.
+
+That last clause exists because of a failure, fixed on 2026-12-06: the status script, run without its profile, failed to authenticate and still printed that nothing was alive, with exit 0. The repo's phrase for what it wants instead is "a check that can fail".
+
+Later records refine it. [ADR 0008](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0008-bakeoff-machines-in-parallel.md) lets one instance of each type run side by side. [ADR 0012](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0012-gpu-image.md) keeps a set-up GPU machine as an image, made before any audio is copied to it, so a launch skips a 40-minute setup. Its own accounting of the first day: the net saving was about 15 minutes, not the 33 the setup times alone suggest, because a volume restored from a snapshot reads slowly the first time. [ADR 0011](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0011-s3-backup.md) backs the archive and the labels up to private storage in my own account, with an identity that may add and read but never delete, and a comparison after each run that can fail.
+
+## What went wrong, and what it taught
+
+- **A matcher can fail on perfect text.** The talkgroup was being read as a unit. Running matching on my reference transcripts, not only on engine output, is what separated matching errors from speech-to-text errors.
+- **A check that passes may not have checked.** The GPU setup check asked only whether CUDA was available. It passed, and then every PyTorch engine failed every clip. The fix made the check run a real convolution.
+- **A finished run can still be lost.** On 2026-12-13 the engines finished, the copy back to the Pi waited on a person, and the instance reached its time cap first. The transcripts were gone and a second launch made them again. Since then one command does setup, engines and copy-back, compares both sides, and only then ends the instance.
+- **A model card is a claim.** Checking the starting model's weights against its card changed the whole training plan.
+- **A measurement can flatter the thing it measures.** The silver checks looked like 2.6 % word errors until the drafts were made independent of the gold. Then it was 4.5 %.
+- **A gate that measures one step is not the worst case.** The memory gate now runs three optimizer steps and leaves a fifth of the card spare.
+- **Keeping a run safe is not the same as telling someone it stopped.** The driver now always reports how it ended.
+- **We also wrote down a wrong diagnosis and corrected it.** The second rehearsal's write-up first blamed a single data-loading process for a GPU that was only a third busy. The script already runs four. The real waste was checkpoints nobody read, about 45 of an arm's 222 seconds.
+- **One seed on 85 calls ranks nothing.** It shows that training helps and that the path works, which is what a rehearsal is for.
+
+## Open items
+
+- **The service and the event format.** Neither is built. The event format waits until the measurements show which fields are reliable; the service (a retry queue, a systemd unit) comes after it.
+- **The bake-off of training recipes.** Planned for about 2026-12-19 as run `mcfrs-asr-3`: the reference recipe against each departure, three seeds, three folds, with two extra arms on half and a quarter of the calls to ask whether more data helps. Not run as of this page.
+- **The test days.** No trained model has been scored on them. The model to use is one more run after the bake-off: the chosen recipe on every training and dev day, scored once on the test days.
+- **The address.** It is the one dispatch field never scored. [ADR 0010](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0010-county-addresses-and-places.md) checks it against lists the county publishes. As of 2026-12-16 the street list and a check on street and number exist, and drafts are flagged against it. Address points, cross streets and the box area check are not built.
+- **Probes and baselines.** The three probes on every model, the context-word baseline and the audio-preparation comparison are not written.
+- **The blind check of the gold labels.** Not done.
+- **Matching.** A busy dispatcher can read two dispatches in one transmission, and the schema holds one. Plausibility checks (do the units fit the box area, does the time match the clock) are listed, not built.
+- **Dispatches read in pieces.** A dispatch is sometimes read as several short transmissions, each under the 8-second minimum, so the labelling corpus drops them. About 1 in 8 on the morning it was counted.
+- **The fireground.** It waits until dispatch reaches the bar. Two tactical talkgroups are archived for it and nothing from them is labelled or trained.
+- **Before any release of weights**, a memorisation check: blank and noise inputs must not produce addresses from the training set. Dispatch pairs addresses with medical complaints.
+- **Power.** The Pi lost power three times on 2026-12-16, and dispatches in those gaps were not recorded.
+
+## Credits
+
+None of the speech models are mine. The repo pins each at a revision and records the licences as read from their Hugging Face cards on 2026-12-03.
+
+- **Qwen3-ASR**: [`Qwen/Qwen3-ASR-0.6B`](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) and Qwen3-ASR-1.7B, Apache-2.0, and the fine-tuning script in [`QwenLM/Qwen3-ASR`](https://github.com/QwenLM/Qwen3-ASR), also Apache-2.0.
+- **qwen3-asr-p25-0.6B**: [`trunk-reporter/qwen3-asr-p25-0.6B`](https://huggingface.co/trunk-reporter/qwen3-asr-p25-0.6B), Apache-2.0, the community P25 fine-tune that `qwen3-asr-p25-0.6B-mcfrs` starts from. If the trained weights are ever published, the plan is Apache-2.0 with the base models' notices and this model's attribution.
+- **Parakeet-TDT 0.6B v3**: [`nvidia/parakeet-tdt-0.6b-v3`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), CC-BY-4.0, credit NVIDIA.
+- **Whisper** (`base.en`, `small.en`, `large-v3-turbo`), from OpenAI, run through [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+- **[`antirez/qwen-asr`](https://github.com/antirez/qwen-asr)**, the C runtime that ran the Qwen3-ASR models on the Pi.
+- **Claude**, from Anthropic, for the matching and the merge.
+- **Montgomery County's public GIS service**, for the street list the address check uses.
+- **The research the training plan rests on** is listed with what was taken from each paper in ADR 0013, "What was read", including the one measured fine-tune of this model family we found, `thomaseibner/qwen3-asr-0.6b-us-atc-v1`.
+
+## Licence
+
+Business Source License 1.1. The repo's `LICENSE` file names me as Licensor and grants production use "for personal, non-commercial purposes as an individual, not on behalf of or for the benefit of any business, government, government agency, public safety organization or other organization." The Change Date is four years from the date the Licensed Work is published, and the Change License is the Apache License, Version 2.0. The README adds that production use beyond that grant needs a commercial license from the Licensor. As the licence's own notice says, it "is not an Open Source license".
+
+## Links
+
+- [GitHub repository](https://github.com/velezf/mcfrs-dispatch-transcribe) and its [live status](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/RESUME.md)
+- Decision records: [0001 engines and the bake-off](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0001-speech-to-text-engine.md) · [0005 matching](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0005-matching-with-claude.md) · [0006 direction](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0006-product-direction.md) · [0007 AWS protocol](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0007-aws-bakeoff-protocol.md) · [0009 training decision](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0009-train-qwen3-asr-mcfrs.md) · [0010 addresses](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0010-county-addresses-and-places.md) · [0013 training recipe](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0013-training-recipe-and-label-practice.md) · [0014 calls without speech](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0014-calls-without-speech-and-tones.md)
+- Rehearsal write-ups: [2026-12-14](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/rehearsal-2026-12-14.md) · [2026-12-15](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/rehearsal-2026-12-15.md)
+- [Transcript style guide](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/transcript-style.md) · [Bake-off harness](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/bakeoff/README.md)
+- Sibling pages: [MCFRS scanner](mcfrs-scanner.qmd) · [MCFRS incidents dashboard](https://github.com/velezf/mcfrs-incidents)
