@@ -1,0 +1,148 @@
+---
+title: "MCFRS P25 Scanner"
+description: "A Raspberry Pi 5 and one RTL-SDR dongle that listen to Montgomery County (MD) Fire/Rescue on the county's P25 Phase II trunked radio system using OP25: clear talkgroups only, with encrypted calls muted and never decoded. It streams the audio to a listening page on my home network and saves each dispatch transmission as a small file for a transcription project. The dongle is shared with an APRS I-Gate, so the two jobs take turns by construction."
+date: "2026-12-17"
+categories: [SDR, P25, radio, Raspberry Pi, Python, hardware, audio]
+image: ../images/mcfrs-scanner.jpg
+---
+
+## Overview
+
+The project box `apogee-gs` is a Raspberry Pi 5 that already serves as the [rocket ground station](lora-radiorocket-v2.qmd) and the [APRS I-Gate](aprs-igate.qmd). This is its third job: listening to Montgomery County (MD) Fire/Rescue Service (MCFRS) dispatch and fireground traffic on the county's digital radio system. The box has one software-defined radio (SDR) dongle, and this job shares it with the I-Gate.
+
+Three things had to work for that to be useful. The decoder, [OP25](https://github.com/boatbod/op25), had to follow a trunked radio system with a single RTL-SDR. The audio had to get from a headless box to somewhere I can hear it, which ended up as an Icecast stream and a small listening page on my home network. And since December 2026 the box also saves each dispatch transmission as an audio file with its metadata, which is the input to the [dispatch transcription project](mcfrs-dispatch-transcribe.qmd).
+
+Two limits are part of the design. The scanner listens to clear (unencrypted) talkgroups only: OP25 runs with encrypted audio muted, encrypted calls are never decoded, and nothing in this project tries to defeat encryption. And nothing is rebroadcast: the stream and the page stay on my own network. This is a personal project. It is not affiliated with Montgomery County or MCFRS.
+
+Like the rocket ground station, this was built with [Claude Code](https://claude.com/claude-code) working in the repository alongside me. I own the hardware, the antenna, every commit and merge, and the decisions; Claude Code did most of the drafting, the tests and the decision records. The plan is a list of phases, each ending at a gate I clear. "We" on this page means that pairing.
+
+::: {.callout-note}
+## Status, 2026-12-16
+Live on `apogee-gs` since 2026-09-02: OP25 built on the box, control channel locked on the first try, dispatch and ops calls heard, stream holding. The listening page followed on 2026-09-03 and the per-call recorder was verified on the box on 2026-12-02. Since 2026-12-16 the scanner is the job that starts at boot. Still unchecked on the bring-up list: hearing an encrypted call come out as silence, seeing a talkgroup preemption live, and a reboot into the new default.
+:::
+
+## A trunked system, in one paragraph
+
+P25 is a digital two-way radio standard for public safety. On a trunked system no group of users has a frequency of its own. Radios listen to a control channel, and when someone keys up, the system announces which voice channel that call is on (a grant) and the group moves there for the length of the transmission. The group is called a talkgroup: county dispatch is one, each incident channel is another. A scanner therefore has to decode the control channel, pick out the grants it cares about, and retune in time to catch the voice. The county's system is P25 Phase II (two voice slots sharing each channel in time) in the 800 MHz band, with one simulcast site, meaning several towers transmitting the same signal, and 20 frequencies. The identifiers, control channels and talkgroup naming come from RadioReference and are written down once in the repo's [`docs/SYSTEM.md`](https://github.com/velezf/mcfrs-scanner/blob/main/docs/SYSTEM.md).
+
+## How it works
+
+![Diagram of the signal chain. Solid arrows carry audio, pages and the listening page's status feed; dashed arrows are the recorder's status polling, the optional audio output, and the hand-off to another project.](../images/mcfrs-scanner/signal-chain.png){fig-alt="Flow diagram. A roof J-pole antenna feeds an RTL-SDR Blog V4 dongle, which feeds OP25. OP25 feeds three scripts: the listening page, a pacer that feeds ffmpeg and Icecast, and a per-call recorder that gets a copy of the audio from the pacer. The page and stream go to a phone or browser on the home network; the recorder writes WAV and JSON files that a separate transcription project reads."}
+
+Everything hangs off one process. OP25's `rx.py` sits on the control channel, follows voice grants for the talkgroups on a whitelist, and decodes the voice. It offers two things to the rest of the box: decoded audio as raw 8 kHz PCM over a loopback UDP port, and a status feed that says which talkgroup and which radio it is hearing right now. The repo tags 118 MCFRS talkgroups, 14 of them marked encrypted, and none of those 14 is on its 35-entry whitelist.
+
+Four small programs in the repo turn OP25's two outputs into something usable:
+
+- `op25-pcm-pace` turns OP25's bursty audio into a steady stream and hands a copy of every datagram to the recorder.
+- `mcfrs-audio` pipes that stream through ffmpeg into Icecast.
+- `mcfrs-ui` serves the listening page.
+- `mcfrs-calltap` writes one WAV and one JSON file per transmission.
+
+They are Python using only the standard library, plus shell, with 116 tests that run on a laptop without the radio. systemd ties them together: the audio pipeline and the recorder are bound to the scanner unit, so they start and stop with it and never run alone.
+
+| Piece | Role | Notes |
+|---|---|---|
+| Raspberry Pi 5 (8 GB), Debian 13 | Host, `apogee-gs` | Shared with two other jobs; headless, and HDMI is its only audio hardware |
+| RTL-SDR Blog V4 | The receiver | The box's one SDR dongle, shared with the I-Gate |
+| Roof Arrow J-pole, 2 m / 70 cm | Antenna | Not resonant at 800 MHz; it locks the control channel anyway |
+| OP25, boatbod fork, `gr310` branch | P25 trunking decoder | Built from source on the box against Debian's GNU Radio 3.10.12, 12 minutes wall-clock |
+| ffmpeg and Icecast | MP3 stream | Both from the Debian archive |
+| Scripts in the repo | Pacer, audio pipeline, listening page, recorder, two mode switches | Python standard library and shell |
+| systemd | Supervision | `Conflicts=` between the two dongle jobs, `BindsTo=` for the scanner's helpers |
+
+## One dongle, and why that chose OP25
+
+One number picked the decoder. From the system's lowest voice channel to its highest control channel is 2.725 MHz, and an RTL-SDR can usefully see about 2.4 MHz at once. A single dongle therefore cannot hold the control channel and every voice channel at the same time. [ADR 0001](https://github.com/velezf/mcfrs-scanner/blob/main/docs/adr/0001-decoder-op25.md) compared three decoders against that fact:
+
+| Decoder | Whole system on one dongle? | Why |
+|---|---|---|
+| OP25 (boatbod fork) | Yes | It retunes the one dongle to follow each voice grant |
+| trunk-recorder | No | Needs the whole span inside one dongle's bandwidth, so a second dongle. It records every call to files, which was more than listening needed |
+| SDRTrunk | No | Same span constraint, and a Java desktop application is awkward on a headless box |
+
+The cost is written into the same record: with one receiver, a voice call is missed when two whitelisted talkgroups are active at once. That was accepted for one-listener use. On 2026-12-11, with the recorder running, two changes went in to manage it. A priority column in the talkgroup file puts dispatch first, then two tactical talkgroups that are also recorded, and leaves everything else at OP25's default. And a `7a1-mode` switch can take the busiest talkgroup, 7A1, off the whitelist, because following it costs traffic on the others. As of that date the priorities are loaded on the box but a live preemption has not been seen, and how much traffic the one receiver still misses is an open question.
+
+The ADR also recorded its own exit: if I ever want every call recorded and browsable, the path is trunk-recorder and a second dongle.
+
+## Three jobs, one dongle
+
+![Diagram of the three jobs on the box and the hardware each one owns. The solid arrow is hardware that belongs to one job; the dashed arrows are the shared dongle, held by whichever of the two jobs is running.](../images/mcfrs-scanner/three-jobs.png){fig-alt="Diagram of one Raspberry Pi 5 running three jobs. The rocket ground station owns the LoRa radio, the LEDs and the OLED. The APRS I-Gate and the MCFRS scanner share one RTL-SDR dongle and are never active together: systemd Conflicts in both units stops one when the other starts, and sdr-mode is the only sanctioned switch."}
+
+The rocket ground station has its own LoRa radio and never contends with anything. The I-Gate and the scanner both need the one RTL-SDR, on different bands, so they are mutually exclusive by construction and not by remembering. Each systemd unit declares `Conflicts=` on the other (the reciprocal line is a commit in the [aprs-igate](aprs-igate.qmd) repository), so starting one stops the other. A 28-line script, [`sdr-mode`](https://github.com/velezf/mcfrs-scanner/blob/main/bin/sdr-mode), is the only sanctioned switch: `sdr-mode scanner`, `sdr-mode igate`, `sdr-mode off`, or no argument to show who holds the dongle. The rule is that neither unit is started by hand.
+
+The listening page is deliberately not bound to the scanner. It runs in every mode and says "scanner off" when the I-Gate has the dongle.
+
+Which job starts at boot was decided twice. The I-Gate was the default from 2026-09-02, with the scanner as the thing I switched to on purpose. On 2026-12-16 a power cut brought the box back up on the I-Gate, and dispatch went unrecorded until someone switched it. The scanner has been the boot default since that day. The install script sets neither, so a rebuilt box needs the two commands written in the bring-up notes, and no reboot has tested the new default yet.
+
+## Getting audio off a headless box
+
+The Pi is headless, its only audio hardware is HDMI, and it has no analog jack. The decision on 2026-09-02 was an Icecast stream that any browser or phone on the network can play, plus an optional 3.5 mm output through a USB audio adapter for a speaker in the room.
+
+The first attempt used OP25's own streaming helper and failed in a way worth writing down. The helper only writes audio while a call is up. Icecast drops a source that stays silent past its timeout, ffmpeg then dies on a broken pipe, systemd restarts the unit, and the stream's mount point flaps between calls. The fix was a small pacer, [`op25-pcm-pace`](https://github.com/velezf/mcfrs-scanner/blob/main/bin/op25-pcm-pace). It reads OP25's UDP audio and emits one 20 ms frame of PCM no matter what: voice when there is some, digital silence when there is not. It also bounds latency by dropping the oldest audio once more than one second is buffered. With the pacer in place the mount held through 150 seconds of idle and busy traffic with zero unit restarts, and on 2026-09-03 the stream played on a phone.
+
+One ffmpeg process encodes the MP3 for Icecast and, if an audio device is configured, also plays to the USB adapter. That second path is in the script, but the repo has no record of it being tried with a real adapter. The design is in [`docs/AUDIO.md`](https://github.com/velezf/mcfrs-scanner/blob/main/docs/AUDIO.md).
+
+## The listening page
+
+![Screenshot with invented data, cropped. This is the listening page's own code running on a Mac, fed made-up calls in place of OP25. The talkgroup names are real public names taken from the repo's talkgroup file; every call, radio name and radio ID is invented, and the red "enc" row is an invented encrypted call to show how the page marks one.](../images/mcfrs-scanner/listening-page-invented.png){fig-alt="Dark web page titled MCFRS scanner with an audio player. The current call shows a talkgroup name in large type, the radio keying up in yellow, other radios on the call, and a table of recent calls with time, talkgroup, radios and length. All of the data shown is invented."}
+
+The page is one Python file with no dependencies. Twice a second it asks OP25's status feed what is being heard and folds the answers into calls: one talkgroup held continuously is a call, two idle seconds close it, and the same talkgroup returning within 30 seconds counts as the same conversation. It shows the talkgroup in the county's own naming, the radio keying up right now, everyone else heard on the call, the last fifty calls, and the stream player, so on a phone the page is the whole scanner. A call flagged as encrypted is shown in red as muted. History is kept in memory only, and a restart empties it.
+
+Radios appear as numeric IDs until I put a name to one. There is no public alias list for this system any more, so names are learned by ear and kept in a file on the box. The repo carries only a template with placeholder examples. The details are in [`docs/UI.md`](https://github.com/velezf/mcfrs-scanner/blob/main/docs/UI.md).
+
+## One file per transmission
+
+[ADR 0004](https://github.com/velezf/mcfrs-scanner/blob/main/docs/adr/0004-per-call-audio-tap.md) added what the [transcription project](mcfrs-dispatch-transcribe.qmd) needed: each dispatch transmission as its own audio file, with its talkgroup, radio ID and time. Until then decoded voice only flowed to the stream.
+
+The design started from reading OP25's source as built on the box, and three facts from it shaped the design. Audio leaves OP25 as 20 ms datagrams, and a 2-byte datagram is a flag that marks the end of a transmission; there is no start marker. The talkgroup and the radio are not in the audio at all: they come from the status feed, and OP25 clears them when a transmission ends, so the label has to be read while audio is flowing. And only one program can read OP25's audio port, which the pacer already does.
+
+![Illustration with invented timing, not a recording: how the recorder decides where one file ends and the next begins.](../images/mcfrs-scanner/recorder-segments.png){fig-alt="Timeline illustration with three rows: audio frames and end-of-transmission flags, the talkgroup label reported by the OP25 status feed, and the files written. Two transmissions each end on a flag and become a WAV plus JSON pair. A fragment of a few frames with no flag is closed by a one second timeout and dropped as short."}
+
+So the pacer gained a `--tee` option that forwards every datagram, flags included, to a second loopback port. The recorder, [`mcfrs-calltap`](https://github.com/velezf/mcfrs-scanner/blob/main/bin/mcfrs-calltap), listens there and polls the status feed four times a second. It keeps only four talkgroups: county dispatch and the first ops and incident channels. Each kept transmission becomes a WAV, exactly as OP25 sent it with no re-encoding, and a JSON sidecar with the talkgroup, radio, start, end, sample count and the reason the segment ended. The JSON is written last and is the ready marker: a reader takes only WAVs whose JSON exists. A segment that is too short, has no label, is flagged encrypted, is on an unlisted talkgroup or is all silence is dropped and logged, never guessed.
+
+Real call audio is handled as something that must not leave the box by accident. The spool directory is owner and group only (mode 0750), never served over HTTP and never committed. Files are deleted after 7 days, by the recorder while it runs and by an hourly timer in every mode. The log line for a dropped segment never carries a radio ID.
+
+The last build step was an hour on the real system, starting 2026-12-01 23:44 UTC:
+
+| Measure | Result |
+|---|---|
+| Transmissions recorded | 98, on two of the four talkgroups; the other two were silent |
+| Lengths | 0.54 to 15.5 s, median 4.1 s, 90 % under 10.2 s |
+| Audio in the hour | 7.9 minutes, 7.6 MB |
+| How segments ended | All 98 on the end-of-transmission flag; no timeouts and no retune cuts |
+| File checks | Every WAV had its JSON, decoded, and held the sample count its JSON stated |
+| Against the listening page | 37 conversations recorded, 38 on the page |
+| Dropped | 19 unlabelled, 7 short, 2 on unlisted talkgroups |
+| Writing a 20 s file to the SD card | 37 ms median, 45 ms worst of 30 |
+
+A 15-minute measurement run afterwards dropped three segments: two unlabelled ones of 0.08 s each, four frames, and one short one of 0.16 s. That suggests the hour's unlabelled drops were fragments too, though those 19 were counted, not measured one by one. The drop order was then changed so a fragment counts as short whatever its label. The two provisional guesses in the design, a 1 s no-audio timeout and a 1 s window for a label seen just before the audio, were both kept on that evidence.
+
+One measurement is still unexplained. In the kept segments of that run a median 16 % of samples are exactly zero, and we did not determine whether those are frames that failed error correction or quiet passages. It matters for the transcription work downstream.
+
+## What went wrong, and what it taught
+
+**The reload that cost 43 minutes.** The first version of `7a1-mode` edited the whitelist and asked the running OP25 to reload it through its web terminal, so nothing would have to restart. On the box, OP25 answered the request with a 200 and ignored it, and the switch reported success. Worse, the way that build handles a command it does not recognise stopped it following calls altogether, while systemd still showed the unit active with zero restarts and the terminal kept answering. The recorder wrote nothing from 16:33 to 17:16 Eastern on 2026-12-11. The switch now restarts the scanner and fails if it is not active afterwards. On the box the services came back within the same second and the first recording arrived 27 to 28 seconds later. Two rules came out of it: only the status query is ever sent to OP25's terminal, and after any change to the scanner the check that can fail is new files arriving in the recorder's spool.
+
+**Two services already had the ports.** During the install, Icecast's stock port turned out to belong to the I-Gate's Direwolf, and OP25's usual web port to the rocket dashboard. Icecast had failed to start and its service wrapper reported nothing. Both were moved, the install script now restarts Icecast, and the verification list checks for the listener instead of trusting the install. The box has had one shared port table since, so the next tenant does not collide.
+
+**The antenna comes before the software.** On 2026-11-17 a small antenna was on the dongle in place of the roof J-pole. OP25 never locked a control channel, and a spectrum sweep showed all four within 0.7 dB of the noise floor. The plan already said what to do with that: if lock fails, settle the antenna before going down any software path. With the J-pole back on, the control channel locked.
+
+## Open items
+
+- **Encrypted calls, by ear.** OP25 runs with encrypted audio muted and the page flags such calls in red. The bring-up list still asks for the confirmation that one produces silence and not noise when it shows up.
+- **The boot default.** The scanner is enabled at boot since 2026-12-16; no reboot has tested it, and the I-Gate has not been re-verified on aprs.fi after a switch back.
+- **The mode switch.** Two of the five planned `sdr-mode` round trips were run on 2026-09-02, both clean.
+- **Priority and coverage.** A live preemption has not been seen, and how much traffic on the recorded talkgroups one receiver misses is not measured.
+- **Gain.** The starting value locks on the first try. It has not been swept for the lowest error rate.
+- **Recorder limits.** On a retune, up to one poll (about 0.25 to 0.45 s) of the next call's audio can land at the end of the previous file. A transmission in progress when the service stops is lost. Nothing caps the length of one file.
+- **The 3.5 mm output.** Designed and scripted, with no test on record.
+- **Control-channel events.** A feed of grants and affiliations for the transcription project is listed as planned in [ADR 0003](https://github.com/velezf/mcfrs-scanner/blob/main/docs/adr/0003-system-context.md), which is itself still a proposal; its format is not written.
+- **Only with a trigger.** A second dongle with an 800 MHz antenna would end the mode switching and let all three jobs run at once. A start and stop button on the page, and a "scanner mode" indicator on the rocket box, are also parked until something asks for them.
+
+## Links
+
+- [GitHub repository](https://github.com/velezf/mcfrs-scanner), under the [Business Source License 1.1](https://github.com/velezf/mcfrs-scanner/blob/main/LICENSE): personal, non-commercial use is granted, and each version becomes Apache 2.0 four years after it is published
+- Decision records: [0001 decoder](https://github.com/velezf/mcfrs-scanner/blob/main/docs/adr/0001-decoder-op25.md) · [0003 system context](https://github.com/velezf/mcfrs-scanner/blob/main/docs/adr/0003-system-context.md) · [0004 per-call audio tap](https://github.com/velezf/mcfrs-scanner/blob/main/docs/adr/0004-per-call-audio-tap.md)
+- Docs: [the radio system](https://github.com/velezf/mcfrs-scanner/blob/main/docs/SYSTEM.md) · [plan](https://github.com/velezf/mcfrs-scanner/blob/main/docs/PLAN.md) · [bring-up notes and verification list](https://github.com/velezf/mcfrs-scanner/blob/main/docs/BRINGUP.md) · [audio pipeline](https://github.com/velezf/mcfrs-scanner/blob/main/docs/AUDIO.md) · [listening page](https://github.com/velezf/mcfrs-scanner/blob/main/docs/UI.md)
+- Related pages: [dispatch transcription](mcfrs-dispatch-transcribe.qmd) · [incident dashboard](mcfrs-incidents.qmd) · [APRS I-Gate](aprs-igate.qmd) · [LoRa RadioRocket V2](lora-radiorocket-v2.qmd), the rocket ground station on the same box
+- Not mine, and what this stands on: [OP25](https://github.com/boatbod/op25) (boatbod fork) does all of the P25 decoding; GNU Radio, ffmpeg and Icecast carry the signal and the stream; the system data comes from RadioReference; and the recorder's 0.4 s minimum clip length started from the `op25-tap` project by d3mocide
