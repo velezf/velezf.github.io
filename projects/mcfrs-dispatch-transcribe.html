@@ -1,0 +1,1665 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="dcterms.date" content="2026-12-17">
+<meta name="description" content="Turns fire and rescue dispatch radio calls into structured dispatch events: per-call audio from my scanner, self-hosted speech-to-text, then Claude reads the transcript text and code checks every field against closed lists. The best off-the-shelf engine found 62 % of the units on 39 test calls, so the current work is training a speech model on the project’s own corrected dispatch audio. The service and the event format are not built yet.">
+
+<title>MCFRS Dispatch Transcribe – Francisco Velez | Data Science Portfolio</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../">
+<script src="../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../site_libs/quarto-html/popper.min.js"></script>
+<script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<script src="../site_libs/quarto-diagram/mermaid.min.js"></script>
+<script src="../site_libs/quarto-diagram/mermaid-init.js"></script>
+<link href="../site_libs/quarto-diagram/mermaid.css" rel="stylesheet">
+
+
+<link rel="stylesheet" href="../styles.css">
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../index.html">
+    <span class="navbar-title">Francisco Velez | Data Science Portfolio</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../index.html"> 
+<span class="menu-text">Home</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../about.html"> 
+<span class="menu-text">About</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../projects.html"> 
+<span class="menu-text">Projects</span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+</div>
+            <div id="quarto-search" class="" title="Search"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#how-it-is-meant-to-work" id="toc-how-it-is-meant-to-work" class="nav-link" data-scroll-target="#how-it-is-meant-to-work">How it is meant to work</a></li>
+  <li><a href="#the-rules-it-works-under" id="toc-the-rules-it-works-under" class="nav-link" data-scroll-target="#the-rules-it-works-under">The rules it works under</a></li>
+  <li><a href="#the-transcript-is-not-the-product" id="toc-the-transcript-is-not-the-product" class="nav-link" data-scroll-target="#the-transcript-is-not-the-product">The transcript is not the product</a></li>
+  <li><a href="#the-engine-bake-off" id="toc-the-engine-bake-off" class="nav-link" data-scroll-target="#the-engine-bake-off">The engine bake-off</a>
+  <ul class="collapse">
+  <li><a href="#on-the-pi-2026-12-03" id="toc-on-the-pi-2026-12-03" class="nav-link" data-scroll-target="#on-the-pi-2026-12-03">On the Pi, 2026-12-03</a></li>
+  <li><a href="#on-aws-2026-12-04" id="toc-on-aws-2026-12-04" class="nav-link" data-scroll-target="#on-aws-2026-12-04">On AWS, 2026-12-04</a></li>
+  </ul></li>
+  <li><a href="#deciding-to-train" id="toc-deciding-to-train" class="nav-link" data-scroll-target="#deciding-to-train">Deciding to train</a>
+  <ul class="collapse">
+  <li><a href="#labels-in-two-tiers-one-style" id="toc-labels-in-two-tiers-one-style" class="nav-link" data-scroll-target="#labels-in-two-tiers-one-style">Labels in two tiers, one style</a></li>
+  <li><a href="#which-machine-labels-may-train" id="toc-which-machine-labels-may-train" class="nav-link" data-scroll-target="#which-machine-labels-may-train">Which machine labels may train</a></li>
+  </ul></li>
+  <li><a href="#the-model-card-was-a-lead-not-a-recipe" id="toc-the-model-card-was-a-lead-not-a-recipe" class="nav-link" data-scroll-target="#the-model-card-was-a-lead-not-a-recipe">The model card was a lead, not a recipe</a></li>
+  <li><a href="#two-rehearsals" id="toc-two-rehearsals" class="nav-link" data-scroll-target="#two-rehearsals">Two rehearsals</a>
+  <ul class="collapse">
+  <li><a href="#run-mcfrs-asr-1" id="toc-run-mcfrs-asr-1" class="nav-link" data-scroll-target="#run-mcfrs-asr-1">2026-12-14, run <code>mcfrs-asr-1</code></a></li>
+  <li><a href="#run-mcfrs-asr-2" id="toc-run-mcfrs-asr-2" class="nav-link" data-scroll-target="#run-mcfrs-asr-2">2026-12-15, run <code>mcfrs-asr-2</code></a></li>
+  </ul></li>
+  <li><a href="#where-the-compute-runs" id="toc-where-the-compute-runs" class="nav-link" data-scroll-target="#where-the-compute-runs">Where the compute runs</a></li>
+  <li><a href="#what-went-wrong-and-what-it-taught" id="toc-what-went-wrong-and-what-it-taught" class="nav-link" data-scroll-target="#what-went-wrong-and-what-it-taught">What went wrong, and what it taught</a></li>
+  <li><a href="#open-items" id="toc-open-items" class="nav-link" data-scroll-target="#open-items">Open items</a></li>
+  <li><a href="#credits" id="toc-credits" class="nav-link" data-scroll-target="#credits">Credits</a></li>
+  <li><a href="#licence" id="toc-licence" class="nav-link" data-scroll-target="#licence">Licence</a></li>
+  <li><a href="#links" id="toc-links" class="nav-link" data-scroll-target="#links">Links</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<div class="quarto-title-block"><div><h1 class="title">MCFRS Dispatch Transcribe</h1><button type="button" class="btn code-tools-button" id="quarto-code-tools-source"><i class="bi"></i> Code</button></div></div>
+  <div class="quarto-categories">
+    <div class="quarto-category">speech-to-text</div>
+    <div class="quarto-category">machine learning</div>
+    <div class="quarto-category">Python</div>
+    <div class="quarto-category">Raspberry Pi</div>
+    <div class="quarto-category">AWS</div>
+    <div class="quarto-category">radio</div>
+    <div class="quarto-category">Claude</div>
+  </div>
+  </div>
+
+<div>
+  <div class="description">
+    Turns fire and rescue dispatch radio calls into structured dispatch events: per-call audio from my scanner, self-hosted speech-to-text, then Claude reads the transcript text and code checks every field against closed lists. The best off-the-shelf engine found 62 % of the units on 39 test calls, so the current work is training a speech model on the project’s own corrected dispatch audio. The service and the event format are not built yet.
+  </div>
+</div>
+
+
+<div class="quarto-title-meta">
+
+    
+    <div>
+    <div class="quarto-title-meta-heading">Published</div>
+    <div class="quarto-title-meta-contents">
+      <p class="date">December 17, 2026</p>
+    </div>
+  </div>
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="overview" class="level2">
+<h2 class="anchored" data-anchor-id="overview">Overview</h2>
+<p>Montgomery County (MD) Fire/Rescue dispatches its calls by voice, on an unencrypted radio talkgroup broadcast in the clear. My <a href="../projects/mcfrs-scanner.html">scanner</a> on <code>apogee-gs</code>, the Raspberry Pi 5 that is also the rocket ground station, already decodes that talkgroup and saves one audio file per transmission. This project is meant to turn each of those files into a structured dispatch event: the units, the call type and the address, in a form the <a href="https://github.com/velezf/mcfrs-incidents">incidents dashboard</a> can read.</p>
+<p>The design is three steps. A self-hosted speech-to-text engine writes a transcript. Claude Haiku pulls the fields out of the transcript text. Code then checks each field against a closed list: the unit roster, the call types, the county’s addresses. A field that fails its check is marked unmatched, never guessed.</p>
+<p>It is not finished, and most of this page is about what happened when we measured that design instead of assuming it. On clean text the matching step now finds 59 of 62 units. The speech-to-text step does not work well enough: the best of nine engine-and-machine combinations found 62 % of the units on my test calls. So since 2026-12-04 the work has been training a speech model on the project’s own corrected audio, and working out how much care the labels and the measurements need before a training result means anything.</p>
+<p>The project was built with <a href="https://claude.com/claude-code">Claude Code</a> working in the repository alongside me; every commit in it carries a co-author trailer naming a Claude model. The division of labour is written down in the repo. The decisions in its records are mine, each with its date. The corrections that become the trusted labels are mine. I create the cloud identity and paste its policies myself, and every GPU launch needs my approval. Claude Code drafted the code, the tests and the decision records, and ran the machines under that protocol. Where this page says “we”, that is who it means.</p>
+<p>Three things to say early. The project is not affiliated with Montgomery County or MCFRS. Encrypted traffic is never decoded: the scanner mutes it upstream, so it is never in the training audio. And the scope is dispatch only. Fireground traffic is too conversational and noisy to parse this way; it is a later round that waits until dispatch reaches the bar.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Status, 2026-12-17
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Not finished, and nothing runs as a service. As the repository stands at its 2026-12-17 commit: matching is built as a library function and passed one live check with invented transcripts. The engine bake-off ended on 2026-12-04, with the best engine finding 62 % of units. Two training rehearsals for <code>qwen3-asr-p25-0.6B-mcfrs</code> ran on 2026-12-14 and 2026-12-15; each roughly halved the starting model’s word errors on a small set of held-out calls, on one seed. The bake-off of training recipes was planned for about 2026-12-19 and had not run. No trained model has been scored on the test days. The service and the dispatch event format are not built.</p>
+</div>
+</div>
+</section>
+<section id="how-it-is-meant-to-work" class="level2">
+<h2 class="anchored" data-anchor-id="how-it-is-meant-to-work">How it is meant to work</h2>
+<div class="cell" data-layout-align="default">
+<div class="cell-output-display">
+<div>
+<p></p><figure class="figure"><p></p>
+<div>
+
+<pre class="mermaid mermaid-js">flowchart LR
+  SC["Scanner on apogee-gs&lt;br/&gt;one WAV + JSON&lt;br/&gt;per transmission"] --&gt; STT["Speech-to-text&lt;br/&gt;self-hosted,&lt;br/&gt;no cloud service"]
+  STT --&gt; CL["Claude Haiku&lt;br/&gt;reads the text,&lt;br/&gt;never audio"]
+  CL --&gt; CK["Code checks&lt;br/&gt;every field against&lt;br/&gt;closed lists"]
+  CK -.-&gt; EV["Dispatch event&lt;br/&gt;for the dashboard&lt;br/&gt;(not built)"]
+  style EV stroke-dasharray: 5 5
+</pre>
+</div>
+<p></p><figcaption> The designed path from a dispatch call to an event. Matching exists as a library function and the engines run from the bake-off harness. The service that would join them, and the event format the incidents dashboard would read, are not built (dashed).</figcaption> </figure><p></p>
+</div>
+</div>
+</div>
+<p>What makes this tractable at all is that a dispatch is read in a set order: the place and address, the cross street, the call type and its medical level, the units, the talkgroup they should respond on, the box area (the numbered fire box the address falls in), and last the time of day. The matching step leans on that order.</p>
+<p>The repo’s tests show the shape with an invented example. Every transcript and address in the tests is invented; none is a real call. The middle column is garbled the way speech-to-text garbles numbers and street names, and the right column is the reply a fake API returns in the test, not the output of a model.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Field</th>
+<th>As the invented transcript has it</th>
+<th>What comes back</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>address</td>
+<td>Twelve oh four example rode</td>
+<td>1204 Example Road</td>
+</tr>
+<tr class="even">
+<td>cross street</td>
+<td>sample lane</td>
+<td>Sample Lane</td>
+</tr>
+<tr class="odd">
+<td>call type</td>
+<td>chest pain</td>
+<td>CHEST PAIN</td>
+</tr>
+<tr class="even">
+<td>level</td>
+<td>A L S one</td>
+<td>ALS1</td>
+</tr>
+<tr class="odd">
+<td>units</td>
+<td>medic seven oh two, engine seven fourteen</td>
+<td>M702, E714</td>
+</tr>
+<tr class="even">
+<td>assigned talkgroup</td>
+<td>seven alpha one</td>
+<td>7A1</td>
+</tr>
+<tr class="odd">
+<td>box area</td>
+<td>seven twelve</td>
+<td>712</td>
+</tr>
+<tr class="even">
+<td>time</td>
+<td>fourteen thirty two</td>
+<td>1432</td>
+</tr>
+</tbody>
+</table>
+<p>In that test the level, the assigned talkgroup and the time come back checked. The address, the cross street and the box area come back marked “unchecked”, because the lists to check them against did not exist yet.</p>
+</section>
+<section id="the-rules-it-works-under" class="level2">
+<h2 class="anchored" data-anchor-id="the-rules-it-works-under">The rules it works under</h2>
+<p>These are written in the repo’s README and working rules, and several are enforced by tests.</p>
+<ul>
+<li><strong>No cloud speech services.</strong> The engines are self-hosted, on premises or in our own AWS account. Managed services such as Amazon Transcribe are ruled out by name. The audio is county dispatch traffic, and a third-party service would see all of it.</li>
+<li><strong>Only text goes to Claude, never audio.</strong> The README puts it as “Only transcript text goes to Claude”, “never audio”. The working rules give the full list: the transcript text, the talkgroup name, the reference lists, the hour and minute a transmission ended (no date, no seconds), and candidate places and addresses drawn from the project’s own count of past call locations. Radio IDs and control-channel data are never sent. A test checks the exact HTTP request.</li>
+<li><strong>Real call audio and transcripts are never committed.</strong> Dispatch audio contains real addresses and sometimes patient detail. Recordings, transcripts and labels live in a gitignored folder and never enter the repo, and every harness command refuses to write into a git work tree unless git ignores the path. The tests use invented transcripts and synthetic audio only. For the same reason there is no call content anywhere on this page.</li>
+<li><strong>Radio IDs stay on compute I control.</strong> The harness gives each clip a new ID and copies only an allowlist of fields, so what goes to a GPU machine carries no radio ID, and none is ever sent to Claude.</li>
+<li><strong>Claude still sees transcript text</strong>, which means addresses and sometimes patient detail. I accepted that on 2026-11-30 and it is recorded in ADR 0005. For a deployment that is not mine, the proposed default (ADR 0006) is to reach Claude through Amazon Bedrock in the deploying organisation’s own account.</li>
+</ul>
+</section>
+<section id="the-transcript-is-not-the-product" class="level2">
+<h2 class="anchored" data-anchor-id="the-transcript-is-not-the-product">The transcript is not the product</h2>
+<p>A speech engine returns a string of words. The dashboard needs fields. <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0005-matching-with-claude.md">ADR 0005</a> is the decision about the step in between, and its title is the design: Claude Haiku reads the transcript, code checks every field.</p>
+<p>Haiku is given the transcript and the closed lists and returns the fields as JSON, using structured outputs so the reply always parses. Then code checks each one. A unit must be a known unit type with a number. A call type must be in the county’s table. A talkgroup must be in the scanner’s table. The unit and call-type tables come from the incidents project as a pinned dependency, not a copy. The address was meant to resolve to a county address point. A field that fails is marked unmatched and keeps what was said. The ADR’s sentence for why this matters: Haiku “cannot add a unit or address that does not exist; it can still pick the wrong real one, which is what the bake-off measures.”</p>
+<p>The alternatives were code-only rules (free and deterministic, but they lose any field mangled in a way the rules did not anticipate), a local language model on the Pi (it would compete with the scanner for four cores), and a self-hosted one in the cloud (cost and upkeep far above Haiku for this volume). The code-only checks were kept as the validator.</p>
+<p>Matching was built on 2026-12-02 as a library function, with 51 tests against invented transcripts and a fake API, and one live check on the Pi with invented transcripts. It has no service around it yet: no retry queue, no systemd unit.</p>
+<p>My first expectation, written into ADR 0001, was that matching would decide accuracy more than the choice of engine. The bake-off below corrected that in both directions. First, matching lost fields on perfect text: on my own reference transcripts the first matcher misfiled 24 of 79 units, 13 of them the talkgroup read as a unit. The instructions had the order of a dispatch wrong. With the order fixed and the county’s 404 incident types in place, it finds 59 of 62 units and 35 of 39 call types on the same references. Second, with matching working, what remained was the engines. The ADR’s words: “the misses are speech-to-text on unit numbers, not matching.”</p>
+</section>
+<section id="the-engine-bake-off" class="level2">
+<h2 class="anchored" data-anchor-id="the-engine-bake-off">The engine bake-off</h2>
+<p><a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0001-speech-to-text-engine.md">ADR 0001</a> set the test before any engine ran: score what the dashboard needs, after matching, with raw word error rate reported alongside but not deciding.</p>
+<p>The corpus was 39 dispatch transmissions, 7.4 minutes of audio. I corrected one reference transcript per clip on a small page the harness serves. That page opens each clip with one engine’s transcript as a draft, the engines take turns, and the page does not say which one drafted. Because a correction leans toward the draft’s wording, the report does not score an engine on the references it drafted.</p>
+<section id="on-the-pi-2026-12-03" class="level3">
+<h3 class="anchored" data-anchor-id="on-the-pi-2026-12-03">On the Pi, 2026-12-03</h3>
+<p>Five engines ran on <code>apogee-gs</code> with the scanner’s decoder running beside them. Each is scored on the 31 or 32 clips whose draft it did not write. The address is not scored.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Engine</th>
+<th>Units found</th>
+<th>Units named that were right</th>
+<th>Call type right</th>
+<th>Word error rate</th>
+<th>Median seconds per call</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Whisper <code>small.en</code> + prompt</td>
+<td>56.8 % (25/44)</td>
+<td>62.5 % (25/40)</td>
+<td>76.9 % (20/26)</td>
+<td>33.8 %</td>
+<td>51.87</td>
+</tr>
+<tr class="even">
+<td>qwen3-asr-p25-0.6B</td>
+<td>38.6 % (17/44)</td>
+<td>60.7 % (17/28)</td>
+<td>82.6 % (19/23)</td>
+<td>36.9 %</td>
+<td>21.06</td>
+</tr>
+<tr class="odd">
+<td>Parakeet-TDT 0.6B v3, q8</td>
+<td>36.2 % (17/47)</td>
+<td>85.0 % (17/20)</td>
+<td>68.0 % (17/25)</td>
+<td>42.4 %</td>
+<td>3.44</td>
+</tr>
+<tr class="even">
+<td>Qwen3-ASR-0.6B, stock</td>
+<td>31.1 % (14/45)</td>
+<td>70.0 % (14/20)</td>
+<td>63.6 % (14/22)</td>
+<td>46.4 %</td>
+<td>19.38</td>
+</tr>
+<tr class="odd">
+<td>Whisper <code>base.en</code></td>
+<td>19.5 % (8/41)</td>
+<td>34.8 % (8/23)</td>
+<td>52.0 % (13/25)</td>
+<td>63.1 %</td>
+<td>11.91</td>
+</tr>
+</tbody>
+</table>
+<p>No engine was good enough: the best found just over half the units. The ADR is plain that differences of one to three clips (call type) are noise at this size. All five kept up with dispatch volume on the Pi. Replaying 37.5 hours of the dispatch talkgroup through a single queue, a transcript was ready a median 57 seconds after the call ended with Whisper <code>small.en</code>, 22 seconds with qwen3-asr-p25-0.6B and 4 seconds with Parakeet-TDT 0.6B v3.</p>
+</section>
+<section id="on-aws-2026-12-04" class="level3">
+<h3 class="anchored" data-anchor-id="on-aws-2026-12-04">On AWS, 2026-12-04</h3>
+<p>The second round ran the same 39 clips on rented machines, adding the models the Pi could not run. It was scored with the fixed matcher, and call type became the county’s incident type, which is stricter than the dashboard categories used the day before. So this table is not comparable with the Pi table. The truth here is 58 units and 34 scored call types.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="../images/mcfrs-dispatch-transcribe/bakeoff-aws-round.png" class="img-fluid figure-img" alt="Two bar charts side by side for nine engine and machine combinations. Units found ranges from 62.1 percent for Whisper large-v3-turbo with a prompt on a CPU machine down to 22.4 percent for Whisper base.en. Units named that were right ranges from 76.6 percent down to 34.2 percent."></p>
+<figcaption>Chart drawn from the AWS dispatch round table in ADR 0001. 39 dispatch transmissions and 58 reference units, one run per engine and machine, scored after matching.</figcaption>
+</figure>
+</div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Engine (machine)</th>
+<th>Call type right</th>
+<th>Word error rate</th>
+<th>Median seconds per call</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Whisper <code>large-v3-turbo</code> + prompt (<code>c8g.4xlarge</code>, per call)</td>
+<td>67.6 %</td>
+<td>30.4 %</td>
+<td>81.1</td>
+</tr>
+<tr class="even">
+<td>Whisper <code>large-v3-turbo</code> + prompt (<code>g4dn.xlarge</code>)</td>
+<td>64.7 %</td>
+<td>33.4 %</td>
+<td>0.42</td>
+</tr>
+<tr class="odd">
+<td>qwen3-asr-p25-0.6B (<code>g6.xlarge</code>)</td>
+<td>67.6 %</td>
+<td>34.0 %</td>
+<td>1.64</td>
+</tr>
+<tr class="even">
+<td>Whisper <code>large-v3-turbo</code> + prompt (<code>g6.xlarge</code>)</td>
+<td>55.9 %</td>
+<td>33.5 %</td>
+<td>0.26</td>
+</tr>
+<tr class="odd">
+<td>Whisper <code>small.en</code> + prompt (<code>c8g.4xlarge</code>)</td>
+<td>64.7 %</td>
+<td>32.3 %</td>
+<td>17.0</td>
+</tr>
+<tr class="even">
+<td>Parakeet-TDT 0.6B v3 (<code>g6.xlarge</code>)</td>
+<td>55.9 %</td>
+<td>40.7 %</td>
+<td>0.13</td>
+</tr>
+<tr class="odd">
+<td>Qwen3-ASR-1.7B (<code>g6.xlarge</code>)</td>
+<td>58.8 %</td>
+<td>39.5 %</td>
+<td>1.54</td>
+</tr>
+<tr class="even">
+<td>Qwen3-ASR-0.6B, stock (<code>g6.xlarge</code>)</td>
+<td>44.1 %</td>
+<td>47.0 %</td>
+<td>1.42</td>
+</tr>
+<tr class="odd">
+<td>Whisper <code>base.en</code> (<code>g6.xlarge</code>)</td>
+<td>38.2 %</td>
+<td>65.9 %</td>
+<td>0.19</td>
+</tr>
+</tbody>
+</table>
+<p>What the round found, with the caveats the ADR records:</p>
+<ul>
+<li><strong>Still not good enough.</strong> The best engine found 62.1 % of units (36 of 58).</li>
+<li><strong>Training on radio helps.</strong> qwen3-asr-p25-0.6B is a community fine-tune of Qwen3-ASR-0.6B on P25 radio calls. P25 is the digital radio standard the county’s system uses, and its voice is squeezed through a 2.45 kb/s vocoder that general speech models handle poorly. Same size, same clips: 30 units against 19 for the stock model, 23 call types against 15, word error rate 34 % against 47 %.</li>
+<li><strong>Speed on a GPU is solved.</strong> Every engine is under 2 seconds per call there.</li>
+<li><strong>One result is unexplained.</strong> The same Whisper model found 36 units run per call on the CPU machine and 33 and 30 behind a server on the two GPUs. The decoding settings or the prompt may differ. Not checked.</li>
+<li><strong>Two machines never ran.</strong> The fractional-GPU types were refused for lack of capacity about 60 times each, once a minute. Whether each engine would fit on them was inferred from memory use on the whole GPU, not run. The ADR also notes that availability is itself a finding.</li>
+<li><strong>The matcher model matters on garbled text.</strong> On 28 references where all three models ran, Claude Opus found 31 more units than Haiku out of 172 from the engines’ transcripts, about 18 points, at higher precision. That run was stopped part-way, at 134 of 195 transcripts, when I ended the bake-off.</li>
+<li><strong>The word error rates carry a known quirk.</strong> On 2026-12-13 we found that the bake-off’s normalisation joins numbers across a comma, so a unit number and the number after it can be read as one. It is the same for every engine, so the comparisons hold, but it hides some number errors.</li>
+</ul>
+<p>I ended the bake-off that day. The repo’s status line for it: the best engine finds 62 % of units against a 99 % bar.</p>
+</section>
+</section>
+<section id="deciding-to-train" class="level2">
+<h2 class="anchored" data-anchor-id="deciding-to-train">Deciding to train</h2>
+<p><a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0009-train-qwen3-asr-mcfrs.md">ADR 0009</a>, accepted 2026-12-04, is the decision to stop testing off-the-shelf engines and train one. The model is named <code>qwen3-asr-p25-0.6B-mcfrs</code>. It is fine-tuned from <a href="https://huggingface.co/trunk-reporter/qwen3-asr-p25-0.6B"><code>trunk-reporter/qwen3-asr-p25-0.6B</code></a>, keeping that model’s name, which is itself a fine-tune of <a href="https://huggingface.co/Qwen/Qwen3-ASR-0.6B"><code>Qwen/Qwen3-ASR-0.6B</code></a>. Both are Apache-2.0, and Qwen ships a fine-tuning script under the same licence. Fine-tuning Whisper <code>large-v3-turbo</code>, the best untrained engine, is the recorded fallback if this stalls.</p>
+<p>The bar is written down before any training run:</p>
+<ul>
+<li>Precision of at least 99 % on what the system reports for units, call type, assigned talkgroup and time, measured on a frozen test set after matching.</li>
+<li>A call the system cannot vouch for is flagged, not guessed.</li>
+<li>Recall and the share of calls flagged are reported beside it.</li>
+<li>Until the bar is met, everything the system shows is marked unverified.</li>
+</ul>
+<p>A later record adds the arithmetic: showing 99 % precision takes about 300 reported decisions with no error, or 470 with one. Nothing measured so far speaks to 99 %.</p>
+<section id="labels-in-two-tiers-one-style" class="level3">
+<h3 class="anchored" data-anchor-id="labels-in-two-tiers-one-style">Labels in two tiers, one style</h3>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="../images/mcfrs-dispatch-transcribe/dispatch-process.png" class="img-fluid figure-img" alt="Flow diagram titled From radio to trained model. Seven numbered steps: collect, select, transcribe on a GPU, merge three transcripts into one draft, correct by a person, train qwen3-asr-p25-0.6B-mcfrs, and score against held-out gold. Drafts that pass the checks become silver labels, corrected calls become gold labels, and held-out days are used only to score."></p>
+<figcaption>The project’s own process diagram, copied from the repository (<code>docs/images/dispatch-process.png</code>). Colours mark where each step runs.</figcaption>
+</figure>
+</div>
+<p>Training needs labelled audio, and the repo describes the labelling as a loop of seven steps.</p>
+<ol type="1">
+<li><strong>Collect.</strong> A daily timer on the Pi copies every transmission on the dispatch talkgroup into an archive before the scanner’s 7-day prune. Collecting has a hard stop on 2027-01-29, “so audio is not collected indefinitely”. The estimate for those eight weeks is about 20,000 dispatch-length calls and 60 hours.</li>
+<li><strong>Select.</strong> Calls of 8 seconds or longer go to the labelling corpus. Transmissions of 2 to 8 seconds are kept separately.</li>
+<li><strong>Transcribe.</strong> Three engines transcribe each call on a GPU machine in AWS: Whisper <code>large-v3-turbo</code> with the vocabulary prompt, qwen3-asr-p25-0.6B and Parakeet-TDT 0.6B v3. On the first batch of 938 calls they took 0.28, 1.71 and 0.15 seconds per call.</li>
+<li><strong>Merge.</strong> Claude Opus merges the three transcripts into one draft, written in the project’s style and given the closed lists. Only text reaches Claude here too.</li>
+<li><strong>Correct.</strong> The correction page plays each clip, opens with the merged guess as the draft, shows each engine’s transcript beside it, and saves the result as a gold label. In the repo’s words, gold is “Frank’s corrections in the app”.</li>
+<li><strong>Train</strong> <code>qwen3-asr-p25-0.6B-mcfrs</code> on gold and checked silver, never on held-out days.</li>
+<li><strong>Score</strong> against held-out gold. The held-out days are used only to score.</li>
+</ol>
+<p>The two tiers are gold and silver. Gold labels are my corrections. Silver labels are the machine’s merged drafts, and a silver label may train only when checks pass.</p>
+<p>The style guide is one file, and its rule behind the rules is “Write what was said, in a fixed written form.” Not what was meant: a dispatcher’s slip and correction are both written. Not what is likely: a word that cannot be heard is marked <code>[?]</code>, and a label containing that marker is not trained on. The written form is fixed, digits and spelling and capitals, because, as the guide says, a model trained on two spellings of one thing learns neither.</p>
+<p>Whole days are held out, not random calls. The split unit is the shift day, 07:00 to 07:00 Eastern, so that a repeated dispatch or one dispatcher’s shift cannot leak from training into the test. As of the 2026-12-17 commit, three shift days are test days and three are dev days. Two of them were picked for the weekday before any of their calls was corrected, and no check or prompt was tuned on them.</p>
+<p>The repo’s count as measured on the evening of 2026-12-16:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Count</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Label corpus</td>
+<td>4,525 calls of 8 s or longer, 4,062 shorter transmissions, three engines’ transcripts each</td>
+</tr>
+<tr class="even">
+<td>Gold labels</td>
+<td>100 on training days, 108 on dev days, 192 on test days</td>
+</tr>
+<tr class="odd">
+<td>Usable gold</td>
+<td>90 train, 91 dev (100 wanted), 167 test (200 wanted)</td>
+</tr>
+<tr class="even">
+<td>Silver labels that may train</td>
+<td>1,352 calls, about 4.85 hours</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="which-machine-labels-may-train" class="level3">
+<h3 class="anchored" data-anchor-id="which-machine-labels-may-train">Which machine labels may train</h3>
+<p>The first checks decide from the label alone, with no request to any service: the text has no <code>[?]</code>, it names at least one unit and every unit it names is on the apparatus roster, and it ends with a four-digit time within two minutes of the clock when the transmission ended. Later a dispatch that ends at the box area was allowed too, because dispatchers sometimes leave the time out.</p>
+<p>What the checks are worth was measured against gold, and the first measurement flattered them. On 124 gold calls, drafts that passed were at 2.6 % word errors. But the gold had been corrected from those same drafts. Merging the same calls again, so that the drafts were not the ones the gold was made from, put passing drafts at 4.5 % and all drafts at 7.5 %. The ADR’s summary: “better than unfiltered, not near gold.”</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="../images/mcfrs-dispatch-transcribe/precision-against-coverage.png" class="img-fluid figure-img" alt="Scatter chart of unit precision against the share of gold units found. Single engines: Parakeet-TDT 0.6B v3 at 33 percent found and 68.3 percent precision, Whisper large-v3-turbo at 40 and 68.0, qwen3-asr-p25-0.6B at 57 and 87.8. The merge of the three reaches 90 percent found at 94.2 percent precision. Requiring that one engine wrote the same unit gives 65 and 97.6; requiring two engines gives 40 and 98.0. A dashed line marks the 99 percent bar."></p>
+<figcaption>Chart drawn from measurement 3 in ADR 0013: 83 usable gold calls outside the test day, 126 gold units, counted 2026-12-13. A one-off count, not the repository’s scorer, and the gold was corrected from merged drafts, which favours the merge.</figcaption>
+</figure>
+</div>
+<p>That chart is the shape of the bar. Precision is bought with coverage, by reporting only what independent readings agree on, and even the strictest agreement here stops short of 99 %. The merge has a ceiling of its own. In a count on 124 gold calls, of 220 wrong or missing words in the drafts, 153 were in no engine’s transcript, so no merge could have written them. The limit is the engines.</p>
+<p>Two more things the labels taught:</p>
+<ul>
+<li><strong>Silence needs an answer.</strong> qwen3-asr-p25-0.6B writes one and the same sentence of small talk where there is no speech: on all 15 calls of 8 seconds or more that the merge read as empty, and on 290 of 4,283 shorter transmissions. ADR 0014, accepted 2026-12-17, makes calls without speech train on writing nothing. No training run has used one yet.</li>
+<li><strong>The gold has not been checked blind.</strong> The plan includes transcribing 30 held-out calls from the audio alone and comparing them with the corrected labels. It is still on the list.</li>
+</ul>
+</section>
+</section>
+<section id="the-model-card-was-a-lead-not-a-recipe" class="level2">
+<h2 class="anchored" data-anchor-id="the-model-card-was-a-lead-not-a-recipe">The model card was a lead, not a recipe</h2>
+<p>The first draft of the training plan took its recipe from the starting model’s card. <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0013-training-recipe-and-label-practice.md">ADR 0013</a> is the second draft, accepted 2026-12-13 after three independent reviews of the first. It separates what was measured, what was read at the source, and what was not found.</p>
+<p>What was measured before training anything:</p>
+<ul>
+<li><strong>The card says the audio encoder was frozen. The weights say otherwise.</strong> Compared tensor by tensor with <code>Qwen/Qwen3-ASR-0.6B</code>, the audio-encoder weight matrices sampled differ from the base in 26 %, 33 % and 75 % of their values, the same order as the text side. A frozen tensor would be identical. The parameter counts on the card do not match the model either.</li>
+<li><strong>Our recordings do not carry the tones the card’s filters remove.</strong> Across 400 clips the spectrum at the three notch frequencies stands 0.1 to 0.3 dB over its neighbourhood, and the notches would take about 725 Hz out of a 3,100 Hz band.</li>
+<li><strong>The card’s silence threshold would drop real dispatches</strong>: 31 of 400 of our calls fall under it.</li>
+<li><strong>Held-out gold was too thin to rank training runs.</strong> With about 40 usable gold calls on a day, a difference under about 0.9 points of word errors was noise, and the same system scored 4.8 % on one held-out day and 9.3 % on another. Days differ more than runs would.</li>
+</ul>
+<p>So the plan changed shape. ADR 0009 had taken its training lines from the card: train the text decoder only, with the audio encoder frozen; 2 to 3 epochs; the card’s audio filtering at training time and live. ADR 0013 replaced each. Freezing became an arm to compare, not a default. Runs are a fixed count of optimizer steps, compared at the same number of updates, with seeds, by paired bootstrap over calls. The card’s audio filtering is to be measured against raw audio before it is used, a comparison that is not written yet. And before any of it, gold comes first, on more days, because no comparison may be read on one day. One primary measure is named in advance: unit precision at the coverage a run reaches.</p>
+<p>A review of the training job the next day found two more things in the fine-tuning script itself:</p>
+<ul>
+<li><strong>Padding.</strong> The script masks the loss by position, which holds only with padding on the right, and the processor pads on the left. A reviewer ran the real collator: rows meant to supervise 8, 10 and 4 tokens supervised 62, 10 and 123. Our launcher now pads on the right while training and stops a run if a batch still starts with padding.</li>
+<li><strong>Precision.</strong> The script trains the weights directly in bfloat16. In a simulation, 86 % of single-step updates at a learning rate of 2e-5 rounded away. Whether that costs accuracy on our calls was not shown, so precision became an arm of the experiment, not an assumption.</li>
+</ul>
+<p>After the first rehearsal I decided the rule for everything that follows. The reference recipe is Qwen’s own at a pinned commit, with nothing frozen, plus the two changes shown to be necessary: right padding, and float32 weights. Anything else is a departure, and a departure must win a bake-off: three seeds, every non-test gold day as a fold, a paired interval against the reference, and a tie keeps the reference.</p>
+</section>
+<section id="two-rehearsals" class="level2">
+<h2 class="anchored" data-anchor-id="two-rehearsals">Two rehearsals</h2>
+<p>A rehearsal here means a short run that tests the path, not the model. Both are written up in full in the repo, with every number, failure and lesson.</p>
+<section id="run-mcfrs-asr-1" class="level3">
+<h3 class="anchored" data-anchor-id="run-mcfrs-asr-1">2026-12-14, run <code>mcfrs-asr-1</code></h3>
+<p>One <code>g6.xlarge</code> (an NVIDIA L4, 22 GB usable), with a 180 minute cap. 699 training calls, 2.54 hours: 43 gold and 656 checked silver. Scored on the 85 gold calls of two dev days (125 gold units, 1,720 words), before matching, one seed per arm, audio encoder frozen in every arm.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="../images/mcfrs-dispatch-transcribe/rehearsal-2026-12-14.png" class="img-fluid figure-img" alt="Three dot plots with intervals for five arms. Word errors: the starting model at 18.6 percent, the four trained arms between 8.9 and 9.4 percent. Unit coverage: 67.2 percent for the starting model, 94.4 to 97.6 percent for the trained arms. Unit precision: 93.3 percent for the starting model, 96.7 to 100 percent for the trained arms, with overlapping intervals."></p>
+<figcaption>Chart drawn from the arms table in <code>docs/rehearsal-2026-12-14.md</code>. 85 gold calls on two dev days, one seed per arm, scored before matching. Lines are the scorer’s 95 % intervals. The test days were not scored.</figcaption>
+</figure>
+</div>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Arm</th>
+<th>Unit precision</th>
+<th>Unit coverage</th>
+<th>Word errors</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>baseline (the starting model)</td>
+<td>93.3 %, 84 of 90</td>
+<td>67.2 %</td>
+<td>18.6 %</td>
+</tr>
+<tr class="even">
+<td><code>bf16-2e5</code></td>
+<td>98.3 %, 118 of 120</td>
+<td>94.4 %</td>
+<td>9.2 %</td>
+</tr>
+<tr class="odd">
+<td><code>bf16-2e5-b4</code></td>
+<td>97.5 %, 118 of 121</td>
+<td>94.4 %</td>
+<td>9.4 %</td>
+</tr>
+<tr class="even">
+<td><code>fp32-2e5-b4</code></td>
+<td>96.7 %, 119 of 123</td>
+<td>95.2 %</td>
+<td>9.0 %</td>
+</tr>
+<tr class="odd">
+<td><code>fp32-5e6-b4</code></td>
+<td>100 %, 122 of 122</td>
+<td>97.6 %</td>
+<td>8.9 %</td>
+</tr>
+</tbody>
+</table>
+<p>The arm names give the weights’ precision (<code>bf16</code> for bfloat16, <code>fp32</code> for float32), the learning rate (2e-5 or 5e-6) and, with <code>b4</code>, batch 4 for 600 steps in place of batch 8 for 300.</p>
+<p>What the numbers say, and do not:</p>
+<ul>
+<li><strong>The path works end to end</strong>, for the first time on a GPU: setup, the gates, training through Qwen’s script, serving a checkpoint, scoring on the Pi.</li>
+<li><strong>Training helps, on both dev days.</strong> Word errors fall by 9.2 to 9.7 points and unit coverage rises by 27 to 30.</li>
+<li><strong>The trained arms cannot be told apart.</strong> Their word error rates lie within 0.5 points and the precision differences rest on 0 to 4 wrong units.</li>
+<li><strong>One arm made no unit error in 122.</strong> That is one seed, and far short of the 300 decisions the plan asks for before anything is said about 99 %.</li>
+<li><strong>Part of the gain is house style.</strong> Most training labels are checked silver from the same merge the dev gold was corrected from, and the scorer rewards the style.</li>
+<li><strong>No arm was the reference recipe.</strong> All of them froze the audio encoder.</li>
+</ul>
+<p>The run also failed in instructive ways. A float32 arm ran out of GPU memory at step 3 of 300, although its memory gate had passed: the gate measured one optimizer step, and memory grows after the first. The instance then sat idle for 35 minutes because nothing told anyone the driver had stopped. Copying 670 MB of audio from the Pi through my laptop to the instance took 6 to 8 minutes, repeated for every arm, against 4 to 7 minutes of actual training.</p>
+</section>
+<section id="run-mcfrs-asr-2" class="level3">
+<h3 class="anchored" data-anchor-id="run-mcfrs-asr-2">2026-12-15, run <code>mcfrs-asr-2</code></h3>
+<p>The second rehearsal tested what the first one decided: the reference recipe, on a <code>g6e.xlarge</code> (an NVIDIA L40S, 46 GB), so that memory picks neither the batch nor the precision. 1,059 training calls, 3.85 hours. Scored on the 49 gold calls of one dev day (70 gold units, 896 words), one seed, one fold.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Arm</th>
+<th>Unit precision</th>
+<th>Unit coverage</th>
+<th>Word errors</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>baseline (the starting model)</td>
+<td>89.1 %, 41 of 46</td>
+<td>58.6 %</td>
+<td>20.1 %</td>
+</tr>
+<tr class="even">
+<td>reference recipe</td>
+<td>98.6 %, 69 of 70</td>
+<td>98.6 %</td>
+<td>9.2 %</td>
+</tr>
+</tbody>
+</table>
+<p>Every step passed with nothing repeated by hand, in 28 minutes from launch. The reference recipe’s longest batch peaked at 27.5 GB, so it does need the larger card. The audio came from our own storage in 33 seconds. The repo’s own caution on the table: “This is one seed on 49 calls. It shows the recipe runs and helps, not how it ranks.”</p>
+<p>One finding changed how arms are compared. The same starting model, with identical weights, transcribed 17 of those 49 calls differently on this card than on the L4 the day before. Which difference between the two runs moves the transcripts was not separated. So arms are now compared only against a baseline from the same session and card type, and the bake-off plan transcribes one checkpoint twice in one session, to learn how much two identical models differ before reading any difference between arms.</p>
+</section>
+</section>
+<section id="where-the-compute-runs" class="level2">
+<h2 class="anchored" data-anchor-id="where-the-compute-runs">Where the compute runs</h2>
+<p>The Pi is the receiver. It is not where transcription has to run, and <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0006-product-direction.md">ADR 0006</a> (proposed 2026-12-03) makes that a rule: where the engines run is configuration, on premises or in a cloud account the deployment controls, and no design decision may assume the Pi’s cores or memory. The same ADR widens the eventual goal from dispatch to the fireground, a running record of a working incident for a chief officer. That is a direction, not something built.</p>
+<p>One limit was learned the hard way. A four-thread speech-to-text job reset the Pi by under-voltage on 2026-12-05, which also took the scanner off the air. Since then the Pi never runs speech-to-text. Engines run on rented GPU machines, and if AWS is unavailable, labelling waits.</p>
+<p>A rented GPU bills by the hour whether or not the session that started it is still alive. <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0007-aws-bakeoff-protocol.md">ADR 0007</a> is the protocol for that, written and accepted before any machine started:</p>
+<ul>
+<li><strong>Every launch ends itself.</strong> The instance’s shutdown behaviour is set to terminate, and a shutdown timer for the machine’s time cap is set at launch, so it ends even if the session that started it dies. The cap does not move: a machine that reaches it is recorded as incomplete.</li>
+<li><strong>Every launch is tagged</strong> for billing and for the stop scripts, and the access policy refuses a launch without the project tag.</li>
+<li><strong>A dedicated identity with a narrow policy</strong>, which I create and apply myself. The policy file in the repo is the authority for what may be launched; allowing a dearer machine means editing that file and reviewing it like code.</li>
+<li><strong>Instances hold no standing credentials.</strong> They have no role of their own. When a job needs to reach our own storage, it is handed a one-hour credential.</li>
+<li><strong>The disk is encrypted and deleted with the instance.</strong></li>
+<li><strong>An end-of-session check</strong> lists what is alive. It exits non-zero when something is, and also when AWS could not be asked.</li>
+</ul>
+<p>That last clause exists because of a failure, fixed on 2026-12-06: the status script, run without its profile, failed to authenticate and still printed that nothing was alive, with exit 0. The repo’s phrase for what it wants instead is “a check that can fail”.</p>
+<p>Later records refine it. <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0008-bakeoff-machines-in-parallel.md">ADR 0008</a> lets one instance of each type run side by side. <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0012-gpu-image.md">ADR 0012</a> keeps a set-up GPU machine as an image, made before any audio is copied to it, so a launch skips a 40-minute setup. Its own accounting of the first day: the net saving was about 15 minutes, not the 33 the setup times alone suggest, because a volume restored from a snapshot reads slowly the first time. <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0011-s3-backup.md">ADR 0011</a> backs the archive and the labels up to private storage in my own account, with an identity that may add and read but never delete, and a comparison after each run that can fail.</p>
+</section>
+<section id="what-went-wrong-and-what-it-taught" class="level2">
+<h2 class="anchored" data-anchor-id="what-went-wrong-and-what-it-taught">What went wrong, and what it taught</h2>
+<ul>
+<li><strong>A matcher can fail on perfect text.</strong> The talkgroup was being read as a unit. Running matching on my reference transcripts, not only on engine output, is what separated matching errors from speech-to-text errors.</li>
+<li><strong>A check that passes may not have checked.</strong> The GPU setup check asked only whether CUDA was available. It passed, and then every PyTorch engine failed every clip. The fix made the check run a real convolution.</li>
+<li><strong>A finished run can still be lost.</strong> On 2026-12-13 the engines finished, the copy back to the Pi waited on a person, and the instance reached its time cap first. The transcripts were gone and a second launch made them again. Since then one command does setup, engines and copy-back, compares both sides, and only then ends the instance.</li>
+<li><strong>A model card is a claim.</strong> Checking the starting model’s weights against its card changed the whole training plan.</li>
+<li><strong>A measurement can flatter the thing it measures.</strong> The silver checks looked like 2.6 % word errors until the drafts were made independent of the gold. Then it was 4.5 %.</li>
+<li><strong>A gate that measures one step is not the worst case.</strong> The memory gate now runs three optimizer steps and leaves a fifth of the card spare.</li>
+<li><strong>Keeping a run safe is not the same as telling someone it stopped.</strong> The driver now always reports how it ended.</li>
+<li><strong>We also wrote down a wrong diagnosis and corrected it.</strong> The second rehearsal’s write-up first blamed a single data-loading process for a GPU that was only a third busy. The script already runs four. The real waste was checkpoints nobody read, about 45 of an arm’s 222 seconds.</li>
+<li><strong>One seed on 85 calls ranks nothing.</strong> It shows that training helps and that the path works, which is what a rehearsal is for.</li>
+</ul>
+</section>
+<section id="open-items" class="level2">
+<h2 class="anchored" data-anchor-id="open-items">Open items</h2>
+<ul>
+<li><strong>The service and the event format.</strong> Neither is built. The event format waits until the measurements show which fields are reliable; the service (a retry queue, a systemd unit) comes after it.</li>
+<li><strong>The bake-off of training recipes.</strong> Planned for about 2026-12-19 as run <code>mcfrs-asr-3</code>: the reference recipe against each departure, three seeds, three folds, with two extra arms on half and a quarter of the calls to ask whether more data helps. Not run as of this page.</li>
+<li><strong>The test days.</strong> No trained model has been scored on them. The model to use is one more run after the bake-off: the chosen recipe on every training and dev day, scored once on the test days.</li>
+<li><strong>The address.</strong> It is the one dispatch field never scored. <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0010-county-addresses-and-places.md">ADR 0010</a> checks it against lists the county publishes. As of 2026-12-16 the street list and a check on street and number exist, and drafts are flagged against it. Address points, cross streets and the box area check are not built.</li>
+<li><strong>Probes and baselines.</strong> The three probes on every model, the context-word baseline and the audio-preparation comparison are not written.</li>
+<li><strong>The blind check of the gold labels.</strong> Not done.</li>
+<li><strong>Matching.</strong> A busy dispatcher can read two dispatches in one transmission, and the schema holds one. Plausibility checks (do the units fit the box area, does the time match the clock) are listed, not built.</li>
+<li><strong>Dispatches read in pieces.</strong> A dispatch is sometimes read as several short transmissions, each under the 8-second minimum, so the labelling corpus drops them. About 1 in 8 on the morning it was counted.</li>
+<li><strong>The fireground.</strong> It waits until dispatch reaches the bar. Two tactical talkgroups are archived for it and nothing from them is labelled or trained.</li>
+<li><strong>Before any release of weights</strong>, a memorisation check: blank and noise inputs must not produce addresses from the training set. Dispatch pairs addresses with medical complaints.</li>
+<li><strong>Power.</strong> The Pi lost power three times on 2026-12-16, and dispatches in those gaps were not recorded.</li>
+</ul>
+</section>
+<section id="credits" class="level2">
+<h2 class="anchored" data-anchor-id="credits">Credits</h2>
+<p>None of the speech models are mine. The repo pins each at a revision and records the licences as read from their Hugging Face cards on 2026-12-03.</p>
+<ul>
+<li><strong>Qwen3-ASR</strong>: <a href="https://huggingface.co/Qwen/Qwen3-ASR-0.6B"><code>Qwen/Qwen3-ASR-0.6B</code></a> and Qwen3-ASR-1.7B, Apache-2.0, and the fine-tuning script in <a href="https://github.com/QwenLM/Qwen3-ASR"><code>QwenLM/Qwen3-ASR</code></a>, also Apache-2.0.</li>
+<li><strong>qwen3-asr-p25-0.6B</strong>: <a href="https://huggingface.co/trunk-reporter/qwen3-asr-p25-0.6B"><code>trunk-reporter/qwen3-asr-p25-0.6B</code></a>, Apache-2.0, the community P25 fine-tune that <code>qwen3-asr-p25-0.6B-mcfrs</code> starts from. If the trained weights are ever published, the plan is Apache-2.0 with the base models’ notices and this model’s attribution.</li>
+<li><strong>Parakeet-TDT 0.6B v3</strong>: <a href="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"><code>nvidia/parakeet-tdt-0.6b-v3</code></a>, CC-BY-4.0, credit NVIDIA.</li>
+<li><strong>Whisper</strong> (<code>base.en</code>, <code>small.en</code>, <code>large-v3-turbo</code>), from OpenAI, run through <a href="https://github.com/ggml-org/whisper.cpp">whisper.cpp</a>.</li>
+<li><strong><a href="https://github.com/antirez/qwen-asr"><code>antirez/qwen-asr</code></a></strong>, the C runtime that ran the Qwen3-ASR models on the Pi.</li>
+<li><strong>Claude</strong>, from Anthropic, for the matching and the merge.</li>
+<li><strong>Montgomery County’s public GIS service</strong>, for the street list the address check uses.</li>
+<li><strong>The research the training plan rests on</strong> is listed with what was taken from each paper in ADR 0013, “What was read”, including the one measured fine-tune of this model family we found, <code>thomaseibner/qwen3-asr-0.6b-us-atc-v1</code>.</li>
+</ul>
+</section>
+<section id="licence" class="level2">
+<h2 class="anchored" data-anchor-id="licence">Licence</h2>
+<p>Business Source License 1.1. The repo’s <code>LICENSE</code> file names me as Licensor and grants production use “for personal, non-commercial purposes as an individual, not on behalf of or for the benefit of any business, government, government agency, public safety organization or other organization.” The Change Date is four years from the date the Licensed Work is published, and the Change License is the Apache License, Version 2.0. The README adds that production use beyond that grant needs a commercial license from the Licensor. As the licence’s own notice says, it “is not an Open Source license”.</p>
+</section>
+<section id="links" class="level2">
+<h2 class="anchored" data-anchor-id="links">Links</h2>
+<ul>
+<li><a href="https://github.com/velezf/mcfrs-dispatch-transcribe">GitHub repository</a> and its <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/RESUME.md">live status</a></li>
+<li>Decision records: <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0001-speech-to-text-engine.md">0001 engines and the bake-off</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0005-matching-with-claude.md">0005 matching</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0006-product-direction.md">0006 direction</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0007-aws-bakeoff-protocol.md">0007 AWS protocol</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0009-train-qwen3-asr-mcfrs.md">0009 training decision</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0010-county-addresses-and-places.md">0010 addresses</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0013-training-recipe-and-label-practice.md">0013 training recipe</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0014-calls-without-speech-and-tones.md">0014 calls without speech</a></li>
+<li>Rehearsal write-ups: <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/rehearsal-2026-12-14.md">2026-12-14</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/rehearsal-2026-12-15.md">2026-12-15</a></li>
+<li><a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/transcript-style.md">Transcript style guide</a> · <a href="https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/bakeoff/README.md">Bake-off harness</a></li>
+<li>Sibling pages: <a href="../projects/mcfrs-scanner.html">MCFRS scanner</a> · <a href="https://github.com/velezf/mcfrs-incidents">MCFRS incidents dashboard</a></li>
+</ul>
+
+
+<!-- -->
+
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+    const viewSource = window.document.getElementById('quarto-view-source') ||
+                       window.document.getElementById('quarto-code-tools-source');
+    if (viewSource) {
+      const sourceUrl = viewSource.getAttribute("data-quarto-source-url");
+      viewSource.addEventListener("click", function(e) {
+        if (sourceUrl) {
+          // rstudio viewer pane
+          if (/\bcapabilities=\b/.test(window.location)) {
+            window.open(sourceUrl);
+          } else {
+            window.location.href = sourceUrl;
+          }
+        } else {
+          const modal = new bootstrap.Modal(document.getElementById('quarto-embedded-source-code-modal'));
+          modal.show();
+        }
+        return false;
+      });
+    }
+    function toggleCodeHandler(show) {
+      return function(e) {
+        const cellDetails = window.document.querySelectorAll(".cell details.code-fold");
+        for (let i=0; i<cellDetails.length; i++) {
+          const details = cellDetails[i];
+          if (show) {
+            details.open = true;
+          } else {
+            details.removeAttribute("open");
+          }
+        }
+        const cellCodeDivs = window.document.querySelectorAll(".cell div.sourceCode.cell-code");
+        const fromCls = show ? "hidden" : "unhidden";
+        const toCls = show ? "unhidden" : "hidden";
+        for (let i=0; i<cellCodeDivs.length; i++) {
+          const codeDiv = cellCodeDivs[i];
+          if (codeDiv.classList.contains(fromCls)) {
+            codeDiv.classList.remove(fromCls);
+            codeDiv.classList.add(toCls);
+          } 
+        }
+        return false;
+      }
+    }
+    const hideAllCode = window.document.getElementById("quarto-hide-all-code");
+    if (hideAllCode) {
+      hideAllCode.addEventListener("click", toggleCodeHandler(false));
+    }
+    const showAllCode = window.document.getElementById("quarto-show-all-code");
+    if (showAllCode) {
+      showAllCode.addEventListener("click", toggleCodeHandler(true));
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script><div class="modal fade" id="quarto-embedded-source-code-modal" tabindex="-1" aria-labelledby="quarto-embedded-source-code-modal-label" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="quarto-embedded-source-code-modal-label">Source Code</h5><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><div class="">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" data-shortcodes="false"><pre class="sourceCode markdown code-with-copy"><code class="sourceCode markdown"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="an">title:</span><span class="co"> "MCFRS Dispatch Transcribe"</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="an">description:</span><span class="co"> "Turns fire and rescue dispatch radio calls into structured dispatch events: per-call audio from my scanner, self-hosted speech-to-text, then Claude reads the transcript text and code checks every field against closed lists. The best off-the-shelf engine found 62 % of the units on 39 test calls, so the current work is training a speech model on the project's own corrected dispatch audio. The service and the event format are not built yet."</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="an">date:</span><span class="co"> "2026-12-17"</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="an">categories:</span><span class="co"> [speech-to-text, machine learning, Python, Raspberry Pi, AWS, radio, Claude]</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="an">image:</span><span class="co"> ../images/mcfrs-dispatch-transcribe.jpg</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="fu">## Overview</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>Montgomery County (MD) Fire/Rescue dispatches its calls by voice, on an unencrypted radio talkgroup broadcast in the clear. My <span class="co">[</span><span class="ot">scanner</span><span class="co">](mcfrs-scanner.qmd)</span> on <span class="in">`apogee-gs`</span>, the Raspberry Pi 5 that is also the rocket ground station, already decodes that talkgroup and saves one audio file per transmission. This project is meant to turn each of those files into a structured dispatch event: the units, the call type and the address, in a form the <span class="co">[</span><span class="ot">incidents dashboard</span><span class="co">](https://github.com/velezf/mcfrs-incidents)</span> can read.</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>The design is three steps. A self-hosted speech-to-text engine writes a transcript. Claude Haiku pulls the fields out of the transcript text. Code then checks each field against a closed list: the unit roster, the call types, the county's addresses. A field that fails its check is marked unmatched, never guessed.</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>It is not finished, and most of this page is about what happened when we measured that design instead of assuming it. On clean text the matching step now finds 59 of 62 units. The speech-to-text step does not work well enough: the best of nine engine-and-machine combinations found 62 % of the units on my test calls. So since 2026-12-04 the work has been training a speech model on the project's own corrected audio, and working out how much care the labels and the measurements need before a training result means anything.</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>The project was built with <span class="co">[</span><span class="ot">Claude Code</span><span class="co">](https://claude.com/claude-code)</span> working in the repository alongside me; every commit in it carries a co-author trailer naming a Claude model. The division of labour is written down in the repo. The decisions in its records are mine, each with its date. The corrections that become the trusted labels are mine. I create the cloud identity and paste its policies myself, and every GPU launch needs my approval. Claude Code drafted the code, the tests and the decision records, and ran the machines under that protocol. Where this page says "we", that is who it means.</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>Three things to say early. The project is not affiliated with Montgomery County or MCFRS. Encrypted traffic is never decoded: the scanner mutes it upstream, so it is never in the training audio. And the scope is dispatch only. Fireground traffic is too conversational and noisy to parse this way; it is a later round that waits until dispatch reaches the bar.</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>::: {.callout-note}</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a><span class="fu">## Status, 2026-12-17</span></span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>Not finished, and nothing runs as a service. As the repository stands at its 2026-12-17 commit: matching is built as a library function and passed one live check with invented transcripts. The engine bake-off ended on 2026-12-04, with the best engine finding 62 % of units. Two training rehearsals for <span class="in">`qwen3-asr-p25-0.6B-mcfrs`</span> ran on 2026-12-14 and 2026-12-15; each roughly halved the starting model's word errors on a small set of held-out calls, on one seed. The bake-off of training recipes was planned for about 2026-12-19 and had not run. No trained model has been scored on the test days. The service and the dispatch event format are not built.</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>:::</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a><span class="fu">## How it is meant to work</span></span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a><span class="in">```{mermaid}</span></span>
+<span id="cb1-31"><a href="#cb1-31" aria-hidden="true" tabindex="-1"></a>%%| fig-cap: <span class="ot">"</span><span class="st">The designed path from a dispatch call to an event. Matching exists as a library function and the engines run from the bake-off harness. The service that would join them, and the event format the incidents dashboard would read, are not built (dashed).</span><span class="ot">"</span></span>
+<span id="cb1-32"><a href="#cb1-32" aria-hidden="true" tabindex="-1"></a>flowchart LR</span>
+<span id="cb1-33"><a href="#cb1-33" aria-hidden="true" tabindex="-1"></a>  SC[<span class="ot">"</span><span class="st">Scanner on apogee-gs&lt;br/&gt;one WAV + JSON&lt;br/&gt;per transmission</span><span class="ot">"</span>] --&gt; STT[<span class="ot">"</span><span class="st">Speech-to-text&lt;br/&gt;self-hosted,&lt;br/&gt;no cloud service</span><span class="ot">"</span>]</span>
+<span id="cb1-34"><a href="#cb1-34" aria-hidden="true" tabindex="-1"></a>  STT --&gt; CL[<span class="ot">"</span><span class="st">Claude Haiku&lt;br/&gt;reads the text,&lt;br/&gt;never audio</span><span class="ot">"</span>]</span>
+<span id="cb1-35"><a href="#cb1-35" aria-hidden="true" tabindex="-1"></a>  CL --&gt; CK[<span class="ot">"</span><span class="st">Code checks&lt;br/&gt;every field against&lt;br/&gt;closed lists</span><span class="ot">"</span>]</span>
+<span id="cb1-36"><a href="#cb1-36" aria-hidden="true" tabindex="-1"></a>  CK -.-&gt; EV[<span class="ot">"</span><span class="st">Dispatch event&lt;br/&gt;for the dashboard&lt;br/&gt;(not built)</span><span class="ot">"</span>]</span>
+<span id="cb1-37"><a href="#cb1-37" aria-hidden="true" tabindex="-1"></a>  style EV stroke-dasharray: <span class="dv">5</span> <span class="dv">5</span></span>
+<span id="cb1-38"><a href="#cb1-38" aria-hidden="true" tabindex="-1"></a><span class="in">```</span></span>
+<span id="cb1-39"><a href="#cb1-39" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-40"><a href="#cb1-40" aria-hidden="true" tabindex="-1"></a>What makes this tractable at all is that a dispatch is read in a set order: the place and address, the cross street, the call type and its medical level, the units, the talkgroup they should respond on, the box area (the numbered fire box the address falls in), and last the time of day. The matching step leans on that order.</span>
+<span id="cb1-41"><a href="#cb1-41" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-42"><a href="#cb1-42" aria-hidden="true" tabindex="-1"></a>The repo's tests show the shape with an invented example. Every transcript and address in the tests is invented; none is a real call. The middle column is garbled the way speech-to-text garbles numbers and street names, and the right column is the reply a fake API returns in the test, not the output of a model.</span>
+<span id="cb1-43"><a href="#cb1-43" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-44"><a href="#cb1-44" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Field <span class="pp">|</span> As the invented transcript has it <span class="pp">|</span> What comes back <span class="pp">|</span></span>
+<span id="cb1-45"><a href="#cb1-45" aria-hidden="true" tabindex="-1"></a><span class="pp">|---|---|---|</span></span>
+<span id="cb1-46"><a href="#cb1-46" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> address <span class="pp">|</span> Twelve oh four example rode <span class="pp">|</span> 1204 Example Road <span class="pp">|</span></span>
+<span id="cb1-47"><a href="#cb1-47" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> cross street <span class="pp">|</span> sample lane <span class="pp">|</span> Sample Lane <span class="pp">|</span></span>
+<span id="cb1-48"><a href="#cb1-48" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> call type <span class="pp">|</span> chest pain <span class="pp">|</span> CHEST PAIN <span class="pp">|</span></span>
+<span id="cb1-49"><a href="#cb1-49" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> level <span class="pp">|</span> A L S one <span class="pp">|</span> ALS1 <span class="pp">|</span></span>
+<span id="cb1-50"><a href="#cb1-50" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> units <span class="pp">|</span> medic seven oh two, engine seven fourteen <span class="pp">|</span> M702, E714 <span class="pp">|</span></span>
+<span id="cb1-51"><a href="#cb1-51" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> assigned talkgroup <span class="pp">|</span> seven alpha one <span class="pp">|</span> 7A1 <span class="pp">|</span></span>
+<span id="cb1-52"><a href="#cb1-52" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> box area <span class="pp">|</span> seven twelve <span class="pp">|</span> 712 <span class="pp">|</span></span>
+<span id="cb1-53"><a href="#cb1-53" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> time <span class="pp">|</span> fourteen thirty two <span class="pp">|</span> 1432 <span class="pp">|</span></span>
+<span id="cb1-54"><a href="#cb1-54" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-55"><a href="#cb1-55" aria-hidden="true" tabindex="-1"></a>In that test the level, the assigned talkgroup and the time come back checked. The address, the cross street and the box area come back marked "unchecked", because the lists to check them against did not exist yet.</span>
+<span id="cb1-56"><a href="#cb1-56" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-57"><a href="#cb1-57" aria-hidden="true" tabindex="-1"></a><span class="fu">## The rules it works under</span></span>
+<span id="cb1-58"><a href="#cb1-58" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-59"><a href="#cb1-59" aria-hidden="true" tabindex="-1"></a>These are written in the repo's README and working rules, and several are enforced by tests.</span>
+<span id="cb1-60"><a href="#cb1-60" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-61"><a href="#cb1-61" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**No cloud speech services.** The engines are self-hosted, on premises or in our own AWS account. Managed services such as Amazon Transcribe are ruled out by name. The audio is county dispatch traffic, and a third-party service would see all of it.</span>
+<span id="cb1-62"><a href="#cb1-62" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Only text goes to Claude, never audio.** The README puts it as "Only transcript text goes to Claude", "never audio". The working rules give the full list: the transcript text, the talkgroup name, the reference lists, the hour and minute a transmission ended (no date, no seconds), and candidate places and addresses drawn from the project's own count of past call locations. Radio IDs and control-channel data are never sent. A test checks the exact HTTP request.</span>
+<span id="cb1-63"><a href="#cb1-63" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Real call audio and transcripts are never committed.** Dispatch audio contains real addresses and sometimes patient detail. Recordings, transcripts and labels live in a gitignored folder and never enter the repo, and every harness command refuses to write into a git work tree unless git ignores the path. The tests use invented transcripts and synthetic audio only. For the same reason there is no call content anywhere on this page.</span>
+<span id="cb1-64"><a href="#cb1-64" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Radio IDs stay on compute I control.** The harness gives each clip a new ID and copies only an allowlist of fields, so what goes to a GPU machine carries no radio ID, and none is ever sent to Claude.</span>
+<span id="cb1-65"><a href="#cb1-65" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Claude still sees transcript text**, which means addresses and sometimes patient detail. I accepted that on 2026-11-30 and it is recorded in ADR 0005. For a deployment that is not mine, the proposed default (ADR 0006) is to reach Claude through Amazon Bedrock in the deploying organisation's own account.</span>
+<span id="cb1-66"><a href="#cb1-66" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-67"><a href="#cb1-67" aria-hidden="true" tabindex="-1"></a><span class="fu">## The transcript is not the product</span></span>
+<span id="cb1-68"><a href="#cb1-68" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-69"><a href="#cb1-69" aria-hidden="true" tabindex="-1"></a>A speech engine returns a string of words. The dashboard needs fields. <span class="co">[</span><span class="ot">ADR 0005</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0005-matching-with-claude.md)</span> is the decision about the step in between, and its title is the design: Claude Haiku reads the transcript, code checks every field.</span>
+<span id="cb1-70"><a href="#cb1-70" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-71"><a href="#cb1-71" aria-hidden="true" tabindex="-1"></a>Haiku is given the transcript and the closed lists and returns the fields as JSON, using structured outputs so the reply always parses. Then code checks each one. A unit must be a known unit type with a number. A call type must be in the county's table. A talkgroup must be in the scanner's table. The unit and call-type tables come from the incidents project as a pinned dependency, not a copy. The address was meant to resolve to a county address point. A field that fails is marked unmatched and keeps what was said. The ADR's sentence for why this matters: Haiku "cannot add a unit or address that does not exist; it can still pick the wrong real one, which is what the bake-off measures."</span>
+<span id="cb1-72"><a href="#cb1-72" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-73"><a href="#cb1-73" aria-hidden="true" tabindex="-1"></a>The alternatives were code-only rules (free and deterministic, but they lose any field mangled in a way the rules did not anticipate), a local language model on the Pi (it would compete with the scanner for four cores), and a self-hosted one in the cloud (cost and upkeep far above Haiku for this volume). The code-only checks were kept as the validator.</span>
+<span id="cb1-74"><a href="#cb1-74" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-75"><a href="#cb1-75" aria-hidden="true" tabindex="-1"></a>Matching was built on 2026-12-02 as a library function, with 51 tests against invented transcripts and a fake API, and one live check on the Pi with invented transcripts. It has no service around it yet: no retry queue, no systemd unit.</span>
+<span id="cb1-76"><a href="#cb1-76" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-77"><a href="#cb1-77" aria-hidden="true" tabindex="-1"></a>My first expectation, written into ADR 0001, was that matching would decide accuracy more than the choice of engine. The bake-off below corrected that in both directions. First, matching lost fields on perfect text: on my own reference transcripts the first matcher misfiled 24 of 79 units, 13 of them the talkgroup read as a unit. The instructions had the order of a dispatch wrong. With the order fixed and the county's 404 incident types in place, it finds 59 of 62 units and 35 of 39 call types on the same references. Second, with matching working, what remained was the engines. The ADR's words: "the misses are speech-to-text on unit numbers, not matching."</span>
+<span id="cb1-78"><a href="#cb1-78" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-79"><a href="#cb1-79" aria-hidden="true" tabindex="-1"></a><span class="fu">## The engine bake-off</span></span>
+<span id="cb1-80"><a href="#cb1-80" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-81"><a href="#cb1-81" aria-hidden="true" tabindex="-1"></a><span class="co">[</span><span class="ot">ADR 0001</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0001-speech-to-text-engine.md)</span> set the test before any engine ran: score what the dashboard needs, after matching, with raw word error rate reported alongside but not deciding.</span>
+<span id="cb1-82"><a href="#cb1-82" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-83"><a href="#cb1-83" aria-hidden="true" tabindex="-1"></a>The corpus was 39 dispatch transmissions, 7.4 minutes of audio. I corrected one reference transcript per clip on a small page the harness serves. That page opens each clip with one engine's transcript as a draft, the engines take turns, and the page does not say which one drafted. Because a correction leans toward the draft's wording, the report does not score an engine on the references it drafted.</span>
+<span id="cb1-84"><a href="#cb1-84" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-85"><a href="#cb1-85" aria-hidden="true" tabindex="-1"></a><span class="fu">### On the Pi, 2026-12-03</span></span>
+<span id="cb1-86"><a href="#cb1-86" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-87"><a href="#cb1-87" aria-hidden="true" tabindex="-1"></a>Five engines ran on <span class="in">`apogee-gs`</span> with the scanner's decoder running beside them. Each is scored on the 31 or 32 clips whose draft it did not write. The address is not scored.</span>
+<span id="cb1-88"><a href="#cb1-88" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-89"><a href="#cb1-89" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Engine <span class="pp">|</span> Units found <span class="pp">|</span> Units named that were right <span class="pp">|</span> Call type right <span class="pp">|</span> Word error rate <span class="pp">|</span> Median seconds per call <span class="pp">|</span></span>
+<span id="cb1-90"><a href="#cb1-90" aria-hidden="true" tabindex="-1"></a><span class="pp">|---|---|---|---|---|---|</span></span>
+<span id="cb1-91"><a href="#cb1-91" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Whisper <span class="in">`small.en`</span> + prompt <span class="pp">|</span> 56.8 % (25/44) <span class="pp">|</span> 62.5 % (25/40) <span class="pp">|</span> 76.9 % (20/26) <span class="pp">|</span> 33.8 % <span class="pp">|</span> 51.87 <span class="pp">|</span></span>
+<span id="cb1-92"><a href="#cb1-92" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> qwen3-asr-p25-0.6B <span class="pp">|</span> 38.6 % (17/44) <span class="pp">|</span> 60.7 % (17/28) <span class="pp">|</span> 82.6 % (19/23) <span class="pp">|</span> 36.9 % <span class="pp">|</span> 21.06 <span class="pp">|</span></span>
+<span id="cb1-93"><a href="#cb1-93" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Parakeet-TDT 0.6B v3, q8 <span class="pp">|</span> 36.2 % (17/47) <span class="pp">|</span> 85.0 % (17/20) <span class="pp">|</span> 68.0 % (17/25) <span class="pp">|</span> 42.4 % <span class="pp">|</span> 3.44 <span class="pp">|</span></span>
+<span id="cb1-94"><a href="#cb1-94" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Qwen3-ASR-0.6B, stock <span class="pp">|</span> 31.1 % (14/45) <span class="pp">|</span> 70.0 % (14/20) <span class="pp">|</span> 63.6 % (14/22) <span class="pp">|</span> 46.4 % <span class="pp">|</span> 19.38 <span class="pp">|</span></span>
+<span id="cb1-95"><a href="#cb1-95" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Whisper <span class="in">`base.en`</span> <span class="pp">|</span> 19.5 % (8/41) <span class="pp">|</span> 34.8 % (8/23) <span class="pp">|</span> 52.0 % (13/25) <span class="pp">|</span> 63.1 % <span class="pp">|</span> 11.91 <span class="pp">|</span></span>
+<span id="cb1-96"><a href="#cb1-96" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-97"><a href="#cb1-97" aria-hidden="true" tabindex="-1"></a>No engine was good enough: the best found just over half the units. The ADR is plain that differences of one to three clips (call type) are noise at this size. All five kept up with dispatch volume on the Pi. Replaying 37.5 hours of the dispatch talkgroup through a single queue, a transcript was ready a median 57 seconds after the call ended with Whisper <span class="in">`small.en`</span>, 22 seconds with qwen3-asr-p25-0.6B and 4 seconds with Parakeet-TDT 0.6B v3.</span>
+<span id="cb1-98"><a href="#cb1-98" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-99"><a href="#cb1-99" aria-hidden="true" tabindex="-1"></a><span class="fu">### On AWS, 2026-12-04</span></span>
+<span id="cb1-100"><a href="#cb1-100" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-101"><a href="#cb1-101" aria-hidden="true" tabindex="-1"></a>The second round ran the same 39 clips on rented machines, adding the models the Pi could not run. It was scored with the fixed matcher, and call type became the county's incident type, which is stricter than the dashboard categories used the day before. So this table is not comparable with the Pi table. The truth here is 58 units and 34 scored call types.</span>
+<span id="cb1-102"><a href="#cb1-102" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-103"><a href="#cb1-103" aria-hidden="true" tabindex="-1"></a><span class="al">![Chart drawn from the AWS dispatch round table in ADR 0001. 39 dispatch transmissions and 58 reference units, one run per engine and machine, scored after matching.](../images/mcfrs-dispatch-transcribe/bakeoff-aws-round.png)</span>{fig-alt="Two bar charts side by side for nine engine and machine combinations. Units found ranges from 62.1 percent for Whisper large-v3-turbo with a prompt on a CPU machine down to 22.4 percent for Whisper base.en. Units named that were right ranges from 76.6 percent down to 34.2 percent."}</span>
+<span id="cb1-104"><a href="#cb1-104" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-105"><a href="#cb1-105" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Engine (machine) <span class="pp">|</span> Call type right <span class="pp">|</span> Word error rate <span class="pp">|</span> Median seconds per call <span class="pp">|</span></span>
+<span id="cb1-106"><a href="#cb1-106" aria-hidden="true" tabindex="-1"></a><span class="pp">|---|---|---|---|</span></span>
+<span id="cb1-107"><a href="#cb1-107" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Whisper <span class="in">`large-v3-turbo`</span> + prompt (<span class="in">`c8g.4xlarge`</span>, per call) <span class="pp">|</span> 67.6 % <span class="pp">|</span> 30.4 % <span class="pp">|</span> 81.1 <span class="pp">|</span></span>
+<span id="cb1-108"><a href="#cb1-108" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Whisper <span class="in">`large-v3-turbo`</span> + prompt (<span class="in">`g4dn.xlarge`</span>) <span class="pp">|</span> 64.7 % <span class="pp">|</span> 33.4 % <span class="pp">|</span> 0.42 <span class="pp">|</span></span>
+<span id="cb1-109"><a href="#cb1-109" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> qwen3-asr-p25-0.6B (<span class="in">`g6.xlarge`</span>) <span class="pp">|</span> 67.6 % <span class="pp">|</span> 34.0 % <span class="pp">|</span> 1.64 <span class="pp">|</span></span>
+<span id="cb1-110"><a href="#cb1-110" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Whisper <span class="in">`large-v3-turbo`</span> + prompt (<span class="in">`g6.xlarge`</span>) <span class="pp">|</span> 55.9 % <span class="pp">|</span> 33.5 % <span class="pp">|</span> 0.26 <span class="pp">|</span></span>
+<span id="cb1-111"><a href="#cb1-111" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Whisper <span class="in">`small.en`</span> + prompt (<span class="in">`c8g.4xlarge`</span>) <span class="pp">|</span> 64.7 % <span class="pp">|</span> 32.3 % <span class="pp">|</span> 17.0 <span class="pp">|</span></span>
+<span id="cb1-112"><a href="#cb1-112" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Parakeet-TDT 0.6B v3 (<span class="in">`g6.xlarge`</span>) <span class="pp">|</span> 55.9 % <span class="pp">|</span> 40.7 % <span class="pp">|</span> 0.13 <span class="pp">|</span></span>
+<span id="cb1-113"><a href="#cb1-113" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Qwen3-ASR-1.7B (<span class="in">`g6.xlarge`</span>) <span class="pp">|</span> 58.8 % <span class="pp">|</span> 39.5 % <span class="pp">|</span> 1.54 <span class="pp">|</span></span>
+<span id="cb1-114"><a href="#cb1-114" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Qwen3-ASR-0.6B, stock (<span class="in">`g6.xlarge`</span>) <span class="pp">|</span> 44.1 % <span class="pp">|</span> 47.0 % <span class="pp">|</span> 1.42 <span class="pp">|</span></span>
+<span id="cb1-115"><a href="#cb1-115" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Whisper <span class="in">`base.en`</span> (<span class="in">`g6.xlarge`</span>) <span class="pp">|</span> 38.2 % <span class="pp">|</span> 65.9 % <span class="pp">|</span> 0.19 <span class="pp">|</span></span>
+<span id="cb1-116"><a href="#cb1-116" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-117"><a href="#cb1-117" aria-hidden="true" tabindex="-1"></a>What the round found, with the caveats the ADR records:</span>
+<span id="cb1-118"><a href="#cb1-118" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-119"><a href="#cb1-119" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Still not good enough.** The best engine found 62.1 % of units (36 of 58).</span>
+<span id="cb1-120"><a href="#cb1-120" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Training on radio helps.** qwen3-asr-p25-0.6B is a community fine-tune of Qwen3-ASR-0.6B on P25 radio calls. P25 is the digital radio standard the county's system uses, and its voice is squeezed through a 2.45 kb/s vocoder that general speech models handle poorly. Same size, same clips: 30 units against 19 for the stock model, 23 call types against 15, word error rate 34 % against 47 %.</span>
+<span id="cb1-121"><a href="#cb1-121" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Speed on a GPU is solved.** Every engine is under 2 seconds per call there.</span>
+<span id="cb1-122"><a href="#cb1-122" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**One result is unexplained.** The same Whisper model found 36 units run per call on the CPU machine and 33 and 30 behind a server on the two GPUs. The decoding settings or the prompt may differ. Not checked.</span>
+<span id="cb1-123"><a href="#cb1-123" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Two machines never ran.** The fractional-GPU types were refused for lack of capacity about 60 times each, once a minute. Whether each engine would fit on them was inferred from memory use on the whole GPU, not run. The ADR also notes that availability is itself a finding.</span>
+<span id="cb1-124"><a href="#cb1-124" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The matcher model matters on garbled text.** On 28 references where all three models ran, Claude Opus found 31 more units than Haiku out of 172 from the engines' transcripts, about 18 points, at higher precision. That run was stopped part-way, at 134 of 195 transcripts, when I ended the bake-off.</span>
+<span id="cb1-125"><a href="#cb1-125" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The word error rates carry a known quirk.** On 2026-12-13 we found that the bake-off's normalisation joins numbers across a comma, so a unit number and the number after it can be read as one. It is the same for every engine, so the comparisons hold, but it hides some number errors.</span>
+<span id="cb1-126"><a href="#cb1-126" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-127"><a href="#cb1-127" aria-hidden="true" tabindex="-1"></a>I ended the bake-off that day. The repo's status line for it: the best engine finds 62 % of units against a 99 % bar.</span>
+<span id="cb1-128"><a href="#cb1-128" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-129"><a href="#cb1-129" aria-hidden="true" tabindex="-1"></a><span class="fu">## Deciding to train</span></span>
+<span id="cb1-130"><a href="#cb1-130" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-131"><a href="#cb1-131" aria-hidden="true" tabindex="-1"></a><span class="co">[</span><span class="ot">ADR 0009</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0009-train-qwen3-asr-mcfrs.md)</span>, accepted 2026-12-04, is the decision to stop testing off-the-shelf engines and train one. The model is named <span class="in">`qwen3-asr-p25-0.6B-mcfrs`</span>. It is fine-tuned from <span class="co">[</span><span class="ot">`trunk-reporter/qwen3-asr-p25-0.6B`</span><span class="co">](https://huggingface.co/trunk-reporter/qwen3-asr-p25-0.6B)</span>, keeping that model's name, which is itself a fine-tune of <span class="co">[</span><span class="ot">`Qwen/Qwen3-ASR-0.6B`</span><span class="co">](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)</span>. Both are Apache-2.0, and Qwen ships a fine-tuning script under the same licence. Fine-tuning Whisper <span class="in">`large-v3-turbo`</span>, the best untrained engine, is the recorded fallback if this stalls.</span>
+<span id="cb1-132"><a href="#cb1-132" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-133"><a href="#cb1-133" aria-hidden="true" tabindex="-1"></a>The bar is written down before any training run:</span>
+<span id="cb1-134"><a href="#cb1-134" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-135"><a href="#cb1-135" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Precision of at least 99 % on what the system reports for units, call type, assigned talkgroup and time, measured on a frozen test set after matching.</span>
+<span id="cb1-136"><a href="#cb1-136" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>A call the system cannot vouch for is flagged, not guessed.</span>
+<span id="cb1-137"><a href="#cb1-137" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Recall and the share of calls flagged are reported beside it.</span>
+<span id="cb1-138"><a href="#cb1-138" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Until the bar is met, everything the system shows is marked unverified.</span>
+<span id="cb1-139"><a href="#cb1-139" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-140"><a href="#cb1-140" aria-hidden="true" tabindex="-1"></a>A later record adds the arithmetic: showing 99 % precision takes about 300 reported decisions with no error, or 470 with one. Nothing measured so far speaks to 99 %.</span>
+<span id="cb1-141"><a href="#cb1-141" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-142"><a href="#cb1-142" aria-hidden="true" tabindex="-1"></a><span class="fu">### Labels in two tiers, one style</span></span>
+<span id="cb1-143"><a href="#cb1-143" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-144"><a href="#cb1-144" aria-hidden="true" tabindex="-1"></a><span class="al">![The project's own process diagram, copied from the repository (`docs/images/dispatch-process.png`). Colours mark where each step runs.](../images/mcfrs-dispatch-transcribe/dispatch-process.png)</span>{fig-alt="Flow diagram titled From radio to trained model. Seven numbered steps: collect, select, transcribe on a GPU, merge three transcripts into one draft, correct by a person, train qwen3-asr-p25-0.6B-mcfrs, and score against held-out gold. Drafts that pass the checks become silver labels, corrected calls become gold labels, and held-out days are used only to score."}</span>
+<span id="cb1-145"><a href="#cb1-145" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-146"><a href="#cb1-146" aria-hidden="true" tabindex="-1"></a>Training needs labelled audio, and the repo describes the labelling as a loop of seven steps.</span>
+<span id="cb1-147"><a href="#cb1-147" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-148"><a href="#cb1-148" aria-hidden="true" tabindex="-1"></a><span class="ss">1. </span>**Collect.** A daily timer on the Pi copies every transmission on the dispatch talkgroup into an archive before the scanner's 7-day prune. Collecting has a hard stop on 2027-01-29, "so audio is not collected indefinitely". The estimate for those eight weeks is about 20,000 dispatch-length calls and 60 hours.</span>
+<span id="cb1-149"><a href="#cb1-149" aria-hidden="true" tabindex="-1"></a><span class="ss">2. </span>**Select.** Calls of 8 seconds or longer go to the labelling corpus. Transmissions of 2 to 8 seconds are kept separately.</span>
+<span id="cb1-150"><a href="#cb1-150" aria-hidden="true" tabindex="-1"></a><span class="ss">3. </span>**Transcribe.** Three engines transcribe each call on a GPU machine in AWS: Whisper <span class="in">`large-v3-turbo`</span> with the vocabulary prompt, qwen3-asr-p25-0.6B and Parakeet-TDT 0.6B v3. On the first batch of 938 calls they took 0.28, 1.71 and 0.15 seconds per call.</span>
+<span id="cb1-151"><a href="#cb1-151" aria-hidden="true" tabindex="-1"></a><span class="ss">4. </span>**Merge.** Claude Opus merges the three transcripts into one draft, written in the project's style and given the closed lists. Only text reaches Claude here too.</span>
+<span id="cb1-152"><a href="#cb1-152" aria-hidden="true" tabindex="-1"></a><span class="ss">5. </span>**Correct.** The correction page plays each clip, opens with the merged guess as the draft, shows each engine's transcript beside it, and saves the result as a gold label. In the repo's words, gold is "Frank's corrections in the app".</span>
+<span id="cb1-153"><a href="#cb1-153" aria-hidden="true" tabindex="-1"></a><span class="ss">6. </span>**Train** <span class="in">`qwen3-asr-p25-0.6B-mcfrs`</span> on gold and checked silver, never on held-out days.</span>
+<span id="cb1-154"><a href="#cb1-154" aria-hidden="true" tabindex="-1"></a><span class="ss">7. </span>**Score** against held-out gold. The held-out days are used only to score.</span>
+<span id="cb1-155"><a href="#cb1-155" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-156"><a href="#cb1-156" aria-hidden="true" tabindex="-1"></a>The two tiers are gold and silver. Gold labels are my corrections. Silver labels are the machine's merged drafts, and a silver label may train only when checks pass.</span>
+<span id="cb1-157"><a href="#cb1-157" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-158"><a href="#cb1-158" aria-hidden="true" tabindex="-1"></a>The style guide is one file, and its rule behind the rules is "Write what was said, in a fixed written form." Not what was meant: a dispatcher's slip and correction are both written. Not what is likely: a word that cannot be heard is marked <span class="in">`[?]`</span>, and a label containing that marker is not trained on. The written form is fixed, digits and spelling and capitals, because, as the guide says, a model trained on two spellings of one thing learns neither.</span>
+<span id="cb1-159"><a href="#cb1-159" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-160"><a href="#cb1-160" aria-hidden="true" tabindex="-1"></a>Whole days are held out, not random calls. The split unit is the shift day, 07:00 to 07:00 Eastern, so that a repeated dispatch or one dispatcher's shift cannot leak from training into the test. As of the 2026-12-17 commit, three shift days are test days and three are dev days. Two of them were picked for the weekday before any of their calls was corrected, and no check or prompt was tuned on them.</span>
+<span id="cb1-161"><a href="#cb1-161" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-162"><a href="#cb1-162" aria-hidden="true" tabindex="-1"></a>The repo's count as measured on the evening of 2026-12-16:</span>
+<span id="cb1-163"><a href="#cb1-163" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-164"><a href="#cb1-164" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> <span class="pp">|</span> Count <span class="pp">|</span></span>
+<span id="cb1-165"><a href="#cb1-165" aria-hidden="true" tabindex="-1"></a><span class="pp">|---|---|</span></span>
+<span id="cb1-166"><a href="#cb1-166" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Label corpus <span class="pp">|</span> 4,525 calls of 8 s or longer, 4,062 shorter transmissions, three engines' transcripts each <span class="pp">|</span></span>
+<span id="cb1-167"><a href="#cb1-167" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Gold labels <span class="pp">|</span> 100 on training days, 108 on dev days, 192 on test days <span class="pp">|</span></span>
+<span id="cb1-168"><a href="#cb1-168" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Usable gold <span class="pp">|</span> 90 train, 91 dev (100 wanted), 167 test (200 wanted) <span class="pp">|</span></span>
+<span id="cb1-169"><a href="#cb1-169" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Silver labels that may train <span class="pp">|</span> 1,352 calls, about 4.85 hours <span class="pp">|</span></span>
+<span id="cb1-170"><a href="#cb1-170" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-171"><a href="#cb1-171" aria-hidden="true" tabindex="-1"></a><span class="fu">### Which machine labels may train</span></span>
+<span id="cb1-172"><a href="#cb1-172" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-173"><a href="#cb1-173" aria-hidden="true" tabindex="-1"></a>The first checks decide from the label alone, with no request to any service: the text has no <span class="in">`[?]`</span>, it names at least one unit and every unit it names is on the apparatus roster, and it ends with a four-digit time within two minutes of the clock when the transmission ended. Later a dispatch that ends at the box area was allowed too, because dispatchers sometimes leave the time out.</span>
+<span id="cb1-174"><a href="#cb1-174" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-175"><a href="#cb1-175" aria-hidden="true" tabindex="-1"></a>What the checks are worth was measured against gold, and the first measurement flattered them. On 124 gold calls, drafts that passed were at 2.6 % word errors. But the gold had been corrected from those same drafts. Merging the same calls again, so that the drafts were not the ones the gold was made from, put passing drafts at 4.5 % and all drafts at 7.5 %. The ADR's summary: "better than unfiltered, not near gold."</span>
+<span id="cb1-176"><a href="#cb1-176" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-177"><a href="#cb1-177" aria-hidden="true" tabindex="-1"></a><span class="al">![Chart drawn from measurement 3 in ADR 0013: 83 usable gold calls outside the test day, 126 gold units, counted 2026-12-13. A one-off count, not the repository's scorer, and the gold was corrected from merged drafts, which favours the merge.](../images/mcfrs-dispatch-transcribe/precision-against-coverage.png)</span>{fig-alt="Scatter chart of unit precision against the share of gold units found. Single engines: Parakeet-TDT 0.6B v3 at 33 percent found and 68.3 percent precision, Whisper large-v3-turbo at 40 and 68.0, qwen3-asr-p25-0.6B at 57 and 87.8. The merge of the three reaches 90 percent found at 94.2 percent precision. Requiring that one engine wrote the same unit gives 65 and 97.6; requiring two engines gives 40 and 98.0. A dashed line marks the 99 percent bar."}</span>
+<span id="cb1-178"><a href="#cb1-178" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-179"><a href="#cb1-179" aria-hidden="true" tabindex="-1"></a>That chart is the shape of the bar. Precision is bought with coverage, by reporting only what independent readings agree on, and even the strictest agreement here stops short of 99 %. The merge has a ceiling of its own. In a count on 124 gold calls, of 220 wrong or missing words in the drafts, 153 were in no engine's transcript, so no merge could have written them. The limit is the engines.</span>
+<span id="cb1-180"><a href="#cb1-180" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-181"><a href="#cb1-181" aria-hidden="true" tabindex="-1"></a>Two more things the labels taught:</span>
+<span id="cb1-182"><a href="#cb1-182" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-183"><a href="#cb1-183" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Silence needs an answer.** qwen3-asr-p25-0.6B writes one and the same sentence of small talk where there is no speech: on all 15 calls of 8 seconds or more that the merge read as empty, and on 290 of 4,283 shorter transmissions. ADR 0014, accepted 2026-12-17, makes calls without speech train on writing nothing. No training run has used one yet.</span>
+<span id="cb1-184"><a href="#cb1-184" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The gold has not been checked blind.** The plan includes transcribing 30 held-out calls from the audio alone and comparing them with the corrected labels. It is still on the list.</span>
+<span id="cb1-185"><a href="#cb1-185" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-186"><a href="#cb1-186" aria-hidden="true" tabindex="-1"></a><span class="fu">## The model card was a lead, not a recipe</span></span>
+<span id="cb1-187"><a href="#cb1-187" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-188"><a href="#cb1-188" aria-hidden="true" tabindex="-1"></a>The first draft of the training plan took its recipe from the starting model's card. <span class="co">[</span><span class="ot">ADR 0013</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0013-training-recipe-and-label-practice.md)</span> is the second draft, accepted 2026-12-13 after three independent reviews of the first. It separates what was measured, what was read at the source, and what was not found.</span>
+<span id="cb1-189"><a href="#cb1-189" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-190"><a href="#cb1-190" aria-hidden="true" tabindex="-1"></a>What was measured before training anything:</span>
+<span id="cb1-191"><a href="#cb1-191" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-192"><a href="#cb1-192" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The card says the audio encoder was frozen. The weights say otherwise.** Compared tensor by tensor with <span class="in">`Qwen/Qwen3-ASR-0.6B`</span>, the audio-encoder weight matrices sampled differ from the base in 26 %, 33 % and 75 % of their values, the same order as the text side. A frozen tensor would be identical. The parameter counts on the card do not match the model either.</span>
+<span id="cb1-193"><a href="#cb1-193" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Our recordings do not carry the tones the card's filters remove.** Across 400 clips the spectrum at the three notch frequencies stands 0.1 to 0.3 dB over its neighbourhood, and the notches would take about 725 Hz out of a 3,100 Hz band.</span>
+<span id="cb1-194"><a href="#cb1-194" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The card's silence threshold would drop real dispatches**: 31 of 400 of our calls fall under it.</span>
+<span id="cb1-195"><a href="#cb1-195" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Held-out gold was too thin to rank training runs.** With about 40 usable gold calls on a day, a difference under about 0.9 points of word errors was noise, and the same system scored 4.8 % on one held-out day and 9.3 % on another. Days differ more than runs would.</span>
+<span id="cb1-196"><a href="#cb1-196" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-197"><a href="#cb1-197" aria-hidden="true" tabindex="-1"></a>So the plan changed shape. ADR 0009 had taken its training lines from the card: train the text decoder only, with the audio encoder frozen; 2 to 3 epochs; the card's audio filtering at training time and live. ADR 0013 replaced each. Freezing became an arm to compare, not a default. Runs are a fixed count of optimizer steps, compared at the same number of updates, with seeds, by paired bootstrap over calls. The card's audio filtering is to be measured against raw audio before it is used, a comparison that is not written yet. And before any of it, gold comes first, on more days, because no comparison may be read on one day. One primary measure is named in advance: unit precision at the coverage a run reaches.</span>
+<span id="cb1-198"><a href="#cb1-198" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-199"><a href="#cb1-199" aria-hidden="true" tabindex="-1"></a>A review of the training job the next day found two more things in the fine-tuning script itself:</span>
+<span id="cb1-200"><a href="#cb1-200" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-201"><a href="#cb1-201" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Padding.** The script masks the loss by position, which holds only with padding on the right, and the processor pads on the left. A reviewer ran the real collator: rows meant to supervise 8, 10 and 4 tokens supervised 62, 10 and 123. Our launcher now pads on the right while training and stops a run if a batch still starts with padding.</span>
+<span id="cb1-202"><a href="#cb1-202" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Precision.** The script trains the weights directly in bfloat16. In a simulation, 86 % of single-step updates at a learning rate of 2e-5 rounded away. Whether that costs accuracy on our calls was not shown, so precision became an arm of the experiment, not an assumption.</span>
+<span id="cb1-203"><a href="#cb1-203" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-204"><a href="#cb1-204" aria-hidden="true" tabindex="-1"></a>After the first rehearsal I decided the rule for everything that follows. The reference recipe is Qwen's own at a pinned commit, with nothing frozen, plus the two changes shown to be necessary: right padding, and float32 weights. Anything else is a departure, and a departure must win a bake-off: three seeds, every non-test gold day as a fold, a paired interval against the reference, and a tie keeps the reference.</span>
+<span id="cb1-205"><a href="#cb1-205" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-206"><a href="#cb1-206" aria-hidden="true" tabindex="-1"></a><span class="fu">## Two rehearsals</span></span>
+<span id="cb1-207"><a href="#cb1-207" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-208"><a href="#cb1-208" aria-hidden="true" tabindex="-1"></a>A rehearsal here means a short run that tests the path, not the model. Both are written up in full in the repo, with every number, failure and lesson.</span>
+<span id="cb1-209"><a href="#cb1-209" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-210"><a href="#cb1-210" aria-hidden="true" tabindex="-1"></a><span class="fu">### 2026-12-14, run `mcfrs-asr-1`</span></span>
+<span id="cb1-211"><a href="#cb1-211" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-212"><a href="#cb1-212" aria-hidden="true" tabindex="-1"></a>One <span class="in">`g6.xlarge`</span> (an NVIDIA L4, 22 GB usable), with a 180 minute cap. 699 training calls, 2.54 hours: 43 gold and 656 checked silver. Scored on the 85 gold calls of two dev days (125 gold units, 1,720 words), before matching, one seed per arm, audio encoder frozen in every arm.</span>
+<span id="cb1-213"><a href="#cb1-213" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-214"><a href="#cb1-214" aria-hidden="true" tabindex="-1"></a><span class="al">![Chart drawn from the arms table in `docs/rehearsal-2026-12-14.md`. 85 gold calls on two dev days, one seed per arm, scored before matching. Lines are the scorer's 95 % intervals. The test days were not scored.](../images/mcfrs-dispatch-transcribe/rehearsal-2026-12-14.png)</span>{fig-alt="Three dot plots with intervals for five arms. Word errors: the starting model at 18.6 percent, the four trained arms between 8.9 and 9.4 percent. Unit coverage: 67.2 percent for the starting model, 94.4 to 97.6 percent for the trained arms. Unit precision: 93.3 percent for the starting model, 96.7 to 100 percent for the trained arms, with overlapping intervals."}</span>
+<span id="cb1-215"><a href="#cb1-215" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-216"><a href="#cb1-216" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Arm <span class="pp">|</span> Unit precision <span class="pp">|</span> Unit coverage <span class="pp">|</span> Word errors <span class="pp">|</span></span>
+<span id="cb1-217"><a href="#cb1-217" aria-hidden="true" tabindex="-1"></a><span class="pp">|---|---|---|---|</span></span>
+<span id="cb1-218"><a href="#cb1-218" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> baseline (the starting model) <span class="pp">|</span> 93.3 %, 84 of 90 <span class="pp">|</span> 67.2 % <span class="pp">|</span> 18.6 % <span class="pp">|</span></span>
+<span id="cb1-219"><a href="#cb1-219" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> <span class="in">`bf16-2e5`</span> <span class="pp">|</span> 98.3 %, 118 of 120 <span class="pp">|</span> 94.4 % <span class="pp">|</span> 9.2 % <span class="pp">|</span></span>
+<span id="cb1-220"><a href="#cb1-220" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> <span class="in">`bf16-2e5-b4`</span> <span class="pp">|</span> 97.5 %, 118 of 121 <span class="pp">|</span> 94.4 % <span class="pp">|</span> 9.4 % <span class="pp">|</span></span>
+<span id="cb1-221"><a href="#cb1-221" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> <span class="in">`fp32-2e5-b4`</span> <span class="pp">|</span> 96.7 %, 119 of 123 <span class="pp">|</span> 95.2 % <span class="pp">|</span> 9.0 % <span class="pp">|</span></span>
+<span id="cb1-222"><a href="#cb1-222" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> <span class="in">`fp32-5e6-b4`</span> <span class="pp">|</span> 100 %, 122 of 122 <span class="pp">|</span> 97.6 % <span class="pp">|</span> 8.9 % <span class="pp">|</span></span>
+<span id="cb1-223"><a href="#cb1-223" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-224"><a href="#cb1-224" aria-hidden="true" tabindex="-1"></a>The arm names give the weights' precision (<span class="in">`bf16`</span> for bfloat16, <span class="in">`fp32`</span> for float32), the learning rate (2e-5 or 5e-6) and, with <span class="in">`b4`</span>, batch 4 for 600 steps in place of batch 8 for 300.</span>
+<span id="cb1-225"><a href="#cb1-225" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-226"><a href="#cb1-226" aria-hidden="true" tabindex="-1"></a>What the numbers say, and do not:</span>
+<span id="cb1-227"><a href="#cb1-227" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-228"><a href="#cb1-228" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The path works end to end**, for the first time on a GPU: setup, the gates, training through Qwen's script, serving a checkpoint, scoring on the Pi.</span>
+<span id="cb1-229"><a href="#cb1-229" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Training helps, on both dev days.** Word errors fall by 9.2 to 9.7 points and unit coverage rises by 27 to 30.</span>
+<span id="cb1-230"><a href="#cb1-230" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The trained arms cannot be told apart.** Their word error rates lie within 0.5 points and the precision differences rest on 0 to 4 wrong units.</span>
+<span id="cb1-231"><a href="#cb1-231" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**One arm made no unit error in 122.** That is one seed, and far short of the 300 decisions the plan asks for before anything is said about 99 %.</span>
+<span id="cb1-232"><a href="#cb1-232" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Part of the gain is house style.** Most training labels are checked silver from the same merge the dev gold was corrected from, and the scorer rewards the style.</span>
+<span id="cb1-233"><a href="#cb1-233" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**No arm was the reference recipe.** All of them froze the audio encoder.</span>
+<span id="cb1-234"><a href="#cb1-234" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-235"><a href="#cb1-235" aria-hidden="true" tabindex="-1"></a>The run also failed in instructive ways. A float32 arm ran out of GPU memory at step 3 of 300, although its memory gate had passed: the gate measured one optimizer step, and memory grows after the first. The instance then sat idle for 35 minutes because nothing told anyone the driver had stopped. Copying 670 MB of audio from the Pi through my laptop to the instance took 6 to 8 minutes, repeated for every arm, against 4 to 7 minutes of actual training.</span>
+<span id="cb1-236"><a href="#cb1-236" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-237"><a href="#cb1-237" aria-hidden="true" tabindex="-1"></a><span class="fu">### 2026-12-15, run `mcfrs-asr-2`</span></span>
+<span id="cb1-238"><a href="#cb1-238" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-239"><a href="#cb1-239" aria-hidden="true" tabindex="-1"></a>The second rehearsal tested what the first one decided: the reference recipe, on a <span class="in">`g6e.xlarge`</span> (an NVIDIA L40S, 46 GB), so that memory picks neither the batch nor the precision. 1,059 training calls, 3.85 hours. Scored on the 49 gold calls of one dev day (70 gold units, 896 words), one seed, one fold.</span>
+<span id="cb1-240"><a href="#cb1-240" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-241"><a href="#cb1-241" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> Arm <span class="pp">|</span> Unit precision <span class="pp">|</span> Unit coverage <span class="pp">|</span> Word errors <span class="pp">|</span></span>
+<span id="cb1-242"><a href="#cb1-242" aria-hidden="true" tabindex="-1"></a><span class="pp">|---|---|---|---|</span></span>
+<span id="cb1-243"><a href="#cb1-243" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> baseline (the starting model) <span class="pp">|</span> 89.1 %, 41 of 46 <span class="pp">|</span> 58.6 % <span class="pp">|</span> 20.1 % <span class="pp">|</span></span>
+<span id="cb1-244"><a href="#cb1-244" aria-hidden="true" tabindex="-1"></a><span class="pp">|</span> reference recipe <span class="pp">|</span> 98.6 %, 69 of 70 <span class="pp">|</span> 98.6 % <span class="pp">|</span> 9.2 % <span class="pp">|</span></span>
+<span id="cb1-245"><a href="#cb1-245" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-246"><a href="#cb1-246" aria-hidden="true" tabindex="-1"></a>Every step passed with nothing repeated by hand, in 28 minutes from launch. The reference recipe's longest batch peaked at 27.5 GB, so it does need the larger card. The audio came from our own storage in 33 seconds. The repo's own caution on the table: "This is one seed on 49 calls. It shows the recipe runs and helps, not how it ranks."</span>
+<span id="cb1-247"><a href="#cb1-247" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-248"><a href="#cb1-248" aria-hidden="true" tabindex="-1"></a>One finding changed how arms are compared. The same starting model, with identical weights, transcribed 17 of those 49 calls differently on this card than on the L4 the day before. Which difference between the two runs moves the transcripts was not separated. So arms are now compared only against a baseline from the same session and card type, and the bake-off plan transcribes one checkpoint twice in one session, to learn how much two identical models differ before reading any difference between arms.</span>
+<span id="cb1-249"><a href="#cb1-249" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-250"><a href="#cb1-250" aria-hidden="true" tabindex="-1"></a><span class="fu">## Where the compute runs</span></span>
+<span id="cb1-251"><a href="#cb1-251" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-252"><a href="#cb1-252" aria-hidden="true" tabindex="-1"></a>The Pi is the receiver. It is not where transcription has to run, and <span class="co">[</span><span class="ot">ADR 0006</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0006-product-direction.md)</span> (proposed 2026-12-03) makes that a rule: where the engines run is configuration, on premises or in a cloud account the deployment controls, and no design decision may assume the Pi's cores or memory. The same ADR widens the eventual goal from dispatch to the fireground, a running record of a working incident for a chief officer. That is a direction, not something built.</span>
+<span id="cb1-253"><a href="#cb1-253" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-254"><a href="#cb1-254" aria-hidden="true" tabindex="-1"></a>One limit was learned the hard way. A four-thread speech-to-text job reset the Pi by under-voltage on 2026-12-05, which also took the scanner off the air. Since then the Pi never runs speech-to-text. Engines run on rented GPU machines, and if AWS is unavailable, labelling waits.</span>
+<span id="cb1-255"><a href="#cb1-255" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-256"><a href="#cb1-256" aria-hidden="true" tabindex="-1"></a>A rented GPU bills by the hour whether or not the session that started it is still alive. <span class="co">[</span><span class="ot">ADR 0007</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0007-aws-bakeoff-protocol.md)</span> is the protocol for that, written and accepted before any machine started:</span>
+<span id="cb1-257"><a href="#cb1-257" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-258"><a href="#cb1-258" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Every launch ends itself.** The instance's shutdown behaviour is set to terminate, and a shutdown timer for the machine's time cap is set at launch, so it ends even if the session that started it dies. The cap does not move: a machine that reaches it is recorded as incomplete.</span>
+<span id="cb1-259"><a href="#cb1-259" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Every launch is tagged** for billing and for the stop scripts, and the access policy refuses a launch without the project tag.</span>
+<span id="cb1-260"><a href="#cb1-260" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**A dedicated identity with a narrow policy**, which I create and apply myself. The policy file in the repo is the authority for what may be launched; allowing a dearer machine means editing that file and reviewing it like code.</span>
+<span id="cb1-261"><a href="#cb1-261" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Instances hold no standing credentials.** They have no role of their own. When a job needs to reach our own storage, it is handed a one-hour credential.</span>
+<span id="cb1-262"><a href="#cb1-262" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The disk is encrypted and deleted with the instance.**</span>
+<span id="cb1-263"><a href="#cb1-263" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**An end-of-session check** lists what is alive. It exits non-zero when something is, and also when AWS could not be asked.</span>
+<span id="cb1-264"><a href="#cb1-264" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-265"><a href="#cb1-265" aria-hidden="true" tabindex="-1"></a>That last clause exists because of a failure, fixed on 2026-12-06: the status script, run without its profile, failed to authenticate and still printed that nothing was alive, with exit 0. The repo's phrase for what it wants instead is "a check that can fail".</span>
+<span id="cb1-266"><a href="#cb1-266" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-267"><a href="#cb1-267" aria-hidden="true" tabindex="-1"></a>Later records refine it. <span class="co">[</span><span class="ot">ADR 0008</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0008-bakeoff-machines-in-parallel.md)</span> lets one instance of each type run side by side. <span class="co">[</span><span class="ot">ADR 0012</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0012-gpu-image.md)</span> keeps a set-up GPU machine as an image, made before any audio is copied to it, so a launch skips a 40-minute setup. Its own accounting of the first day: the net saving was about 15 minutes, not the 33 the setup times alone suggest, because a volume restored from a snapshot reads slowly the first time. <span class="co">[</span><span class="ot">ADR 0011</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0011-s3-backup.md)</span> backs the archive and the labels up to private storage in my own account, with an identity that may add and read but never delete, and a comparison after each run that can fail.</span>
+<span id="cb1-268"><a href="#cb1-268" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-269"><a href="#cb1-269" aria-hidden="true" tabindex="-1"></a><span class="fu">## What went wrong, and what it taught</span></span>
+<span id="cb1-270"><a href="#cb1-270" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-271"><a href="#cb1-271" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**A matcher can fail on perfect text.** The talkgroup was being read as a unit. Running matching on my reference transcripts, not only on engine output, is what separated matching errors from speech-to-text errors.</span>
+<span id="cb1-272"><a href="#cb1-272" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**A check that passes may not have checked.** The GPU setup check asked only whether CUDA was available. It passed, and then every PyTorch engine failed every clip. The fix made the check run a real convolution.</span>
+<span id="cb1-273"><a href="#cb1-273" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**A finished run can still be lost.** On 2026-12-13 the engines finished, the copy back to the Pi waited on a person, and the instance reached its time cap first. The transcripts were gone and a second launch made them again. Since then one command does setup, engines and copy-back, compares both sides, and only then ends the instance.</span>
+<span id="cb1-274"><a href="#cb1-274" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**A model card is a claim.** Checking the starting model's weights against its card changed the whole training plan.</span>
+<span id="cb1-275"><a href="#cb1-275" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**A measurement can flatter the thing it measures.** The silver checks looked like 2.6 % word errors until the drafts were made independent of the gold. Then it was 4.5 %.</span>
+<span id="cb1-276"><a href="#cb1-276" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**A gate that measures one step is not the worst case.** The memory gate now runs three optimizer steps and leaves a fifth of the card spare.</span>
+<span id="cb1-277"><a href="#cb1-277" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Keeping a run safe is not the same as telling someone it stopped.** The driver now always reports how it ended.</span>
+<span id="cb1-278"><a href="#cb1-278" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**We also wrote down a wrong diagnosis and corrected it.** The second rehearsal's write-up first blamed a single data-loading process for a GPU that was only a third busy. The script already runs four. The real waste was checkpoints nobody read, about 45 of an arm's 222 seconds.</span>
+<span id="cb1-279"><a href="#cb1-279" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**One seed on 85 calls ranks nothing.** It shows that training helps and that the path works, which is what a rehearsal is for.</span>
+<span id="cb1-280"><a href="#cb1-280" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-281"><a href="#cb1-281" aria-hidden="true" tabindex="-1"></a><span class="fu">## Open items</span></span>
+<span id="cb1-282"><a href="#cb1-282" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-283"><a href="#cb1-283" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The service and the event format.** Neither is built. The event format waits until the measurements show which fields are reliable; the service (a retry queue, a systemd unit) comes after it.</span>
+<span id="cb1-284"><a href="#cb1-284" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The bake-off of training recipes.** Planned for about 2026-12-19 as run <span class="in">`mcfrs-asr-3`</span>: the reference recipe against each departure, three seeds, three folds, with two extra arms on half and a quarter of the calls to ask whether more data helps. Not run as of this page.</span>
+<span id="cb1-285"><a href="#cb1-285" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The test days.** No trained model has been scored on them. The model to use is one more run after the bake-off: the chosen recipe on every training and dev day, scored once on the test days.</span>
+<span id="cb1-286"><a href="#cb1-286" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The address.** It is the one dispatch field never scored. <span class="co">[</span><span class="ot">ADR 0010</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0010-county-addresses-and-places.md)</span> checks it against lists the county publishes. As of 2026-12-16 the street list and a check on street and number exist, and drafts are flagged against it. Address points, cross streets and the box area check are not built.</span>
+<span id="cb1-287"><a href="#cb1-287" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Probes and baselines.** The three probes on every model, the context-word baseline and the audio-preparation comparison are not written.</span>
+<span id="cb1-288"><a href="#cb1-288" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The blind check of the gold labels.** Not done.</span>
+<span id="cb1-289"><a href="#cb1-289" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Matching.** A busy dispatcher can read two dispatches in one transmission, and the schema holds one. Plausibility checks (do the units fit the box area, does the time match the clock) are listed, not built.</span>
+<span id="cb1-290"><a href="#cb1-290" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Dispatches read in pieces.** A dispatch is sometimes read as several short transmissions, each under the 8-second minimum, so the labelling corpus drops them. About 1 in 8 on the morning it was counted.</span>
+<span id="cb1-291"><a href="#cb1-291" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The fireground.** It waits until dispatch reaches the bar. Two tactical talkgroups are archived for it and nothing from them is labelled or trained.</span>
+<span id="cb1-292"><a href="#cb1-292" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Before any release of weights**, a memorisation check: blank and noise inputs must not produce addresses from the training set. Dispatch pairs addresses with medical complaints.</span>
+<span id="cb1-293"><a href="#cb1-293" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Power.** The Pi lost power three times on 2026-12-16, and dispatches in those gaps were not recorded.</span>
+<span id="cb1-294"><a href="#cb1-294" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-295"><a href="#cb1-295" aria-hidden="true" tabindex="-1"></a><span class="fu">## Credits</span></span>
+<span id="cb1-296"><a href="#cb1-296" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-297"><a href="#cb1-297" aria-hidden="true" tabindex="-1"></a>None of the speech models are mine. The repo pins each at a revision and records the licences as read from their Hugging Face cards on 2026-12-03.</span>
+<span id="cb1-298"><a href="#cb1-298" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-299"><a href="#cb1-299" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Qwen3-ASR**: <span class="co">[</span><span class="ot">`Qwen/Qwen3-ASR-0.6B`</span><span class="co">](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)</span> and Qwen3-ASR-1.7B, Apache-2.0, and the fine-tuning script in <span class="co">[</span><span class="ot">`QwenLM/Qwen3-ASR`</span><span class="co">](https://github.com/QwenLM/Qwen3-ASR)</span>, also Apache-2.0.</span>
+<span id="cb1-300"><a href="#cb1-300" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**qwen3-asr-p25-0.6B**: <span class="co">[</span><span class="ot">`trunk-reporter/qwen3-asr-p25-0.6B`</span><span class="co">](https://huggingface.co/trunk-reporter/qwen3-asr-p25-0.6B)</span>, Apache-2.0, the community P25 fine-tune that <span class="in">`qwen3-asr-p25-0.6B-mcfrs`</span> starts from. If the trained weights are ever published, the plan is Apache-2.0 with the base models' notices and this model's attribution.</span>
+<span id="cb1-301"><a href="#cb1-301" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Parakeet-TDT 0.6B v3**: <span class="co">[</span><span class="ot">`nvidia/parakeet-tdt-0.6b-v3`</span><span class="co">](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)</span>, CC-BY-4.0, credit NVIDIA.</span>
+<span id="cb1-302"><a href="#cb1-302" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Whisper** (<span class="in">`base.en`</span>, <span class="in">`small.en`</span>, <span class="in">`large-v3-turbo`</span>), from OpenAI, run through <span class="co">[</span><span class="ot">whisper.cpp</span><span class="co">](https://github.com/ggml-org/whisper.cpp)</span>.</span>
+<span id="cb1-303"><a href="#cb1-303" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**[`antirez/qwen-asr`](https://github.com/antirez/qwen-asr)**, the C runtime that ran the Qwen3-ASR models on the Pi.</span>
+<span id="cb1-304"><a href="#cb1-304" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Claude**, from Anthropic, for the matching and the merge.</span>
+<span id="cb1-305"><a href="#cb1-305" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**Montgomery County's public GIS service**, for the street list the address check uses.</span>
+<span id="cb1-306"><a href="#cb1-306" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>**The research the training plan rests on** is listed with what was taken from each paper in ADR 0013, "What was read", including the one measured fine-tune of this model family we found, <span class="in">`thomaseibner/qwen3-asr-0.6b-us-atc-v1`</span>.</span>
+<span id="cb1-307"><a href="#cb1-307" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-308"><a href="#cb1-308" aria-hidden="true" tabindex="-1"></a><span class="fu">## Licence</span></span>
+<span id="cb1-309"><a href="#cb1-309" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-310"><a href="#cb1-310" aria-hidden="true" tabindex="-1"></a>Business Source License 1.1. The repo's <span class="in">`LICENSE`</span> file names me as Licensor and grants production use "for personal, non-commercial purposes as an individual, not on behalf of or for the benefit of any business, government, government agency, public safety organization or other organization." The Change Date is four years from the date the Licensed Work is published, and the Change License is the Apache License, Version 2.0. The README adds that production use beyond that grant needs a commercial license from the Licensor. As the licence's own notice says, it "is not an Open Source license".</span>
+<span id="cb1-311"><a href="#cb1-311" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-312"><a href="#cb1-312" aria-hidden="true" tabindex="-1"></a><span class="fu">## Links</span></span>
+<span id="cb1-313"><a href="#cb1-313" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-314"><a href="#cb1-314" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="co">[</span><span class="ot">GitHub repository</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe)</span> and its <span class="co">[</span><span class="ot">live status</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/RESUME.md)</span></span>
+<span id="cb1-315"><a href="#cb1-315" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Decision records: <span class="co">[</span><span class="ot">0001 engines and the bake-off</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0001-speech-to-text-engine.md)</span> · <span class="co">[</span><span class="ot">0005 matching</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0005-matching-with-claude.md)</span> · <span class="co">[</span><span class="ot">0006 direction</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0006-product-direction.md)</span> · <span class="co">[</span><span class="ot">0007 AWS protocol</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0007-aws-bakeoff-protocol.md)</span> · <span class="co">[</span><span class="ot">0009 training decision</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0009-train-qwen3-asr-mcfrs.md)</span> · <span class="co">[</span><span class="ot">0010 addresses</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0010-county-addresses-and-places.md)</span> · <span class="co">[</span><span class="ot">0013 training recipe</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0013-training-recipe-and-label-practice.md)</span> · <span class="co">[</span><span class="ot">0014 calls without speech</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/adr/0014-calls-without-speech-and-tones.md)</span></span>
+<span id="cb1-316"><a href="#cb1-316" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Rehearsal write-ups: <span class="co">[</span><span class="ot">2026-12-14</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/rehearsal-2026-12-14.md)</span> · <span class="co">[</span><span class="ot">2026-12-15</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/rehearsal-2026-12-15.md)</span></span>
+<span id="cb1-317"><a href="#cb1-317" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span><span class="co">[</span><span class="ot">Transcript style guide</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/docs/transcript-style.md)</span> · <span class="co">[</span><span class="ot">Bake-off harness</span><span class="co">](https://github.com/velezf/mcfrs-dispatch-transcribe/blob/main/bakeoff/README.md)</span></span>
+<span id="cb1-318"><a href="#cb1-318" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Sibling pages: <span class="co">[</span><span class="ot">MCFRS scanner</span><span class="co">](mcfrs-scanner.qmd)</span> · <span class="co">[</span><span class="ot">MCFRS incidents dashboard</span><span class="co">](https://github.com/velezf/mcfrs-incidents)</span></span>
+</code></pre></div><button title="Copy to Clipboard" class="code-copy-button" data-in-quarto-modal=""><i class="bi"></i></button></div>
+</div></div></div></div></div>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+<p>© 2025 Francisco Velez</p>
+</div>   
+    <div class="nav-footer-center">
+      &nbsp;
+    </div>
+    <div class="nav-footer-right">
+      <ul class="footer-items list-unstyled">
+    <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/velezf">
+      <i class="bi bi-github" role="img">
+</i> 
+    </a>
+  </li>  
+</ul>
+    </div>
+  </div>
+</footer>
+
+
+
+
+</body></html>
