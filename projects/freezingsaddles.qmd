@@ -1,40 +1,138 @@
 ---
 title: "FreezingSaddles"
-description: "Analytics and visualization for a winter cycling challenge tracking mileage, leaderboards, and participation across teams."
+description: "Freezing Saddles is a winter cycling competition for the Washington, DC area, scored from riders' Strava data by open-source software that its community has been building since 2013. It is not my project. This page explains how the system fits together and describes the thirteen small pull requests I opened in May 2026, twelve of them merged: bug fixes, local-development documentation and formatter housekeeping."
 date: "2025-05-01"
-categories: [cycling, analytics, visualization, python]
+date-modified: "2026-12-17"
+categories: [cycling, open source, Python, SQLAlchemy, Strava, documentation]
 image: ../images/freezingsaddles.jpg
 ---
 
 ## Overview
 
-FreezingSaddles is a winter cycling challenge that encourages riders to log miles during the coldest months of the year. This project covers the data pipeline, leaderboard analytics, and visualizations built to support the challenge.
+[Freezing Saddles](https://freezingsaddles.org) describes itself as "a winter riding competition for bike riders in the general DC area". Riders are sorted into teams of about ten, the game runs from January 1 through the last full day of winter, and outdoor rides earn points. The competition uses Strava, the ride-tracking service, for data collection and team organisation, so the software's job is to turn each rider's Strava activities into scores and leaderboards.
 
-## Features
+That software is open source under the Apache 2.0 licence, in the [`freezingsaddles`](https://github.com/freezingsaddles) organisation on GitHub. I did not write it. The first commit in the web application is dated February 2013, and its README calls the code "a community-driven effort" whose contributions belong to the individual contributors it lists.
 
-- Automated mileage ingestion from Strava and manual entries
-- Team and individual leaderboards
-- Interactive visualizations of ride data
-- Historical trend analysis across challenge years
+My part is small. Between 4 and 11 May 2026 I opened thirteen pull requests across three of the project's repositories, and twelve were merged. GitHub counts 406 lines added and 90 removed across those twelve, and 251 of the added lines are in one README. This page says what the system is, what those pull requests changed, and what the review threads taught me.
 
-## Technical Stack
+::: {.callout-note}
+## Status, 2026-12-17
+Twelve of my thirteen pull requests are merged. The thirteenth was closed without merging, and the maintainers carried its fix into the project's new monorepo themselves. The last commit in freezing-web and in freezing-sync, dated 2026-09-21, adds a banner pointing to that monorepo, [`freezingsaddles/freezing`](https://github.com/freezingsaddles/freezing), and GitHub shows all three repositories I worked in as archived. I have no pull requests in the monorepo. One issue I opened is still open on the archived web repository.
+:::
 
-- **Backend:** Python (Flask, pandas)
-- **Data:** Strava API, CSV ingestion
-- **Visualization:** Plotly, Matplotlib
-- **Deployment:** Docker, GitHub Actions
+## How the pieces fit
 
-## Highlights
+When I contributed, the system was split across several repositories, with the running components designed as Docker containers. This is how the READMEs describe them:
 
-- Processed thousands of ride entries across multiple seasons
-- Built interactive leaderboard dashboards
-- Automated data pipeline reducing manual entry overhead
+| Repository | What it does |
+|---|---|
+| `freezing-web` | "The website for viewing leaderboards". It is an application in Flask, a Python web framework. It is also where riders sign up: they authorise the site with Strava, and the site stores the resulting OAuth tokens, the credentials that let the software read a rider's activities, in the database. |
+| `freezing-nq` | The component that "receives webhooks and queues them up for syncing". A webhook is Strava calling the project's server when an activity changes. The queue is beanstalkd, a small work-queue server. |
+| `freezing-sync` | Takes the queued messages and calls the Strava API for the activity itself. It also runs scheduled re-checks for updates and deletes the webhooks missed, and periodic updates of non-Strava data such as weather. |
+| `freezing-model` | "A library of shared database and messaging classes": the table definitions, written with the Python database library SQLAlchemy, and the Alembic migrations, scripts that move a database's structure from one version to the next. `freezing-web`, `freezing-sync` and `freezing-nq` all install it. |
+| `freezing-compose` | The Docker Compose setup that deploys the containers together in production. |
+
+: {tbl-colwidths="[22,78]"}
+
+The database is MySQL, "for historical reasons" in the README's words.
+
+```{mermaid}
+%%| fig-cap: "Diagram of the data flow, drawn from the freezing-web and freezing-sync READMEs. Solid arrows carry data. Dotted arrows are the shared library that three of the components install."
+flowchart TD
+  RIDER["Rider's GPS device or phone"] --> STRAVA["Strava"]
+  STRAVA -- "webhook: an activity changed" --> NQ["freezing-nq<br/>receives webhooks"]
+  NQ --> Q["beanstalkd queue"]
+  Q --> SYNC["freezing-sync<br/>queue worker and scheduled re-checks"]
+  STRAVA -- "API: rides, GPS tracks, photos" --> SYNC
+  WX["Visual Crossing<br/>weather"] --> SYNC
+  SYNC --> DB[("MySQL")]
+  WEB["freezing-web<br/>sign-up and leaderboards"] -- "OAuth tokens" --> DB
+  DB --> WEB
+  WEB --> PAGE["Leaderboards in a browser"]
+  MODEL["freezing-model<br/>tables, migrations, message classes"] -.-> SYNC
+  MODEL -.-> WEB
+  MODEL -.-> NQ
+```
+
+What the leaderboards add up is a daily score, and the README gives the rule. Any day with at least one mile earns 10 points. On top of that the first mile is worth 10 points, the second 9, the third 8, and so on down to 1 point for the tenth mile and for every mile after it. One mile in a day is 20 points, ten miles is 65, twenty is 75.
+
+![Chart drawn from the scoring cheat sheet in the freezing-web README: the points for one day at each whole mile from 1 to 20. The scoring rule is the competition's, not mine.](../images/freezingsaddles/scoring-curve.png){fig-alt="Line chart of points for one day against miles ridden that day. It rises steeply from 20 points at 1 mile to 50 points at 5 miles and 65 points at 10 miles, then by one point per mile to 75 points at 20 miles."}
+
+## What I contributed
+
+The reviews on these pull requests are all by `merlinorg`, one of the project's maintainers. The line counts are GitHub's. In the tables, model, web and sync are short for `freezing-model`, `freezing-web` and `freezing-sync`.
+
+### Fixes, and one small addition
+
+| Pull request | What it changed | Lines | Outcome |
+|---|---|---|---|
+| [model&nbsp;#57](https://github.com/freezingsaddles/freezing-model/pull/57) | Two migrations, `add_access_token` and `add_athlete_display_name`, failed on a fresh install with MySQL's "Duplicate column name" error, because the initial schema already has those columns. Each now checks `information_schema` and skips the `ALTER TABLE` when the column exists. | +22&nbsp;−2 | Merged 2026-09-16 |
+| [web&nbsp;#617](https://github.com/freezingsaddles/freezing-web/pull/617) | `?limit=abc` on the track endpoints went into `int()` unguarded and came back as a 500 error. The change answers 400 for a value that is not an integer or is less than 1. | +13&nbsp;−3 | Closed without merging, 2026-09-19. The closing comment says the fix was carried into the monorepo as [freezing #49](https://github.com/freezingsaddles/freezing/pull/49), which merged the same day. |
+| [web&nbsp;#618](https://github.com/freezingsaddles/freezing-web/pull/618) | A rider's rides table showed moving time as `01:32:45`, using a date-formatting trick that its own comment said was invalid for activities longer than a day. Plain arithmetic now prints "2 hours 15 minutes". Closed issue #282. | +10&nbsp;−3 | Merged 2026-05-17 |
+| [web&nbsp;#619](https://github.com/freezingsaddles/freezing-web/pull/619) | The local-development login bypass fell back to a hard-coded athlete ID that most local databases do not contain, so logging in crashed with an `AttributeError`. It now takes the first athlete in the database, guards against there being none, and fixes a slice, `[:0]`, that was meant to pick the last name. | +13&nbsp;−9 | Merged 2026-05-05 |
+| [sync&nbsp;#162](https://github.com/freezingsaddles/freezing-sync/pull/162) | Writing a new ride could trigger SQLAlchemy's autoflush, an automatic write to the database ahead of a query, while the ride was only half filled in. The write then failed on foreign-key and NOT NULL constraints and was logged as "Unable to write ride (skipping)". The body of `write_ride` now runs inside `session.no_autoflush`. Ignoring re-indentation, the change is one line. | +61&nbsp;−58 | Merged 2026-05-06 |
+| [sync&nbsp;#165](https://github.com/freezingsaddles/freezing-sync/pull/165) | The scheduled batch sync skipped every ride it already had. If the webhook for an edit on Strava, a crop for example, was missed, the ride kept its old GPS track on the map. The batch sync now compares the stored distance with Strava's and, when they differ, clears the `track_fetched` and `detail_fetched` flags so the track is fetched again. Closed issue #81. | +26&nbsp;−8 | Merged 2026-05-15 |
+| [sync&nbsp;#166](https://github.com/freezingsaddles/freezing-sync/pull/166) | `freezing-sync` now logs one line at startup with its package version and the `ENVIRONMENT` setting. Closed issue #14. | +14&nbsp;−0 | Merged 2026-05-08 |
+
+: {tbl-colwidths="[13,52,11,24]"}
+
+### Local-development documentation
+
+All four are additions to the [freezing-sync README](https://github.com/freezingsaddles/freezing-sync/blob/main/README.md).
+
+| Pull request | What it changed | Lines | Outcome |
+|---|---|---|---|
+| [sync&nbsp;#161](https://github.com/freezingsaddles/freezing-sync/pull/161) | Fixed a `cd freezing-web` typo in the setup steps, documented the one-shot commands `freezing-sync-athletes` and `freezing-sync-activities`, which run without the queue, and added a section on getting Strava OAuth tokens into a fresh local database. | +73&nbsp;−1 | Merged 2026-05-05 |
+| [sync&nbsp;#163](https://github.com/freezingsaddles/freezing-sync/pull/163) | An example `local.cfg`, the `freezing-sync-weather` command, and a note that the weather provider's free tier allows 1000 records a day and that results are cached locally. Closed issue #24, which asked for this README to be brought up to the level of freezing-web's. | +30&nbsp;−0 | Merged 2026-05-07 |
+| [sync&nbsp;#164](https://github.com/freezingsaddles/freezing-sync/pull/164) | An end-to-end walkthrough for running `freezing-web` and `freezing-sync` against one local database: prerequisites, five steps, and the pitfalls I hit on the way. | +126&nbsp;−4 | Merged 2026-05-07 |
+| [sync&nbsp;#167](https://github.com/freezingsaddles/freezing-sync/pull/167) | Three troubleshooting entries: a stale JSON cache that hides ride tracks on the map, a streams sync that finds no activities, and how to refresh an expired OAuth token. | +22&nbsp;−0 | Merged 2026-05-15, by me after the approval |
+
+: {tbl-colwidths="[13,52,11,24]"}
+
+### Tooling and formatting
+
+| Pull request | What it changed | Lines | Outcome |
+|---|---|---|---|
+| [web&nbsp;#621](https://github.com/freezingsaddles/freezing-web/pull/621) | Formatting only. Three Python files reformatted with `black` 24.1.1, `pymarkdown fix .` added to `bin/fmt.sh`, `pymarkdownlnt` pinned to 0.9.37, and two blank lines in the README for the Markdown linter. | +9&nbsp;−5 | Merged 2026-05-05 |
+| [web&nbsp;#622](https://github.com/freezingsaddles/freezing-web/pull/622) | Pins `djlint`, the template formatter, to 1.36.4 in the development dependencies. | +0&nbsp;−0 | Merged 2026-08-26 with an empty diff: the maintainers had put the same pin on `main` that day |
+
+: {tbl-colwidths="[13,52,11,24]"}
+
+I also opened one issue, [freezing-web #620](https://github.com/freezingsaddles/freezing-web/issues/620): with an empty database and `ENVIRONMENT` set to anything other than `localdev`, every page load fails with `NoResultFound` in `set_no_team_global`.
+
+Eight of the thirteen pull requests cite an issue that was already on the project's tracker. Most of those problems were known and written up before I arrived.
+
+## What the reviews taught me
+
+**Setting up from nothing finds its own bugs.** Four of the problems I reported came from one place: setting the system up from nothing as a new developer. The migrations in #57 failed on a fresh install. The login bypass in #619 pointed at an athlete ID that most local databases do not have. In #162 there were no existing rides, so every activity took the new-ride path, and the pull request records that all 278 rides in my test sync failed before the fix and all 278 succeeded after it. Issue #620 needs a database with no teams. The four documentation pull requests are that same setup, written down.
+
+**Run the project's formatter, at the project's version.** The review of #619 asked for changes on two points: the formatting and a name. The format half was that I had not run `./bin/fmt.sh`, the project's formatting script. When I did, it rewrote files I had never touched. `pyproject.toml` listed `black`, the Python code formatter, with no version, while the lint workflow, the project's automated style check on GitHub, pinned 24.1.1. My machine and that check disagreed about what formatted code looks like. The first commit on #621 changed twelve files, 132 lines added and 287 removed. Reformatting with 24.1.1 put nine of those files back, and the merged diff changes three Python files by four lines. The reviewer's comment in the #619 thread explains why it matters: "Because we don't pin these deps, when they change they break our rigid lint checks." The review of #621 suggested pinning all the formatters, which led to #622 (it pins `djlint`), and the review of #622 argued that `pyproject.toml` should be the authority, because a version pinned only in the GitHub Action lets the checks and local development drift apart. The commit that put the pin on `main` in August says a new `djlint` release had changed its rules and was flagging 42 of 43 template files on every pull request.
+
+**Keep my name out of someone else's code.** The name half: my fallback for an athlete with no display name was my own first and last name. The reviewer flagged the line, and the next commit changed it to "Dev" and "User".
+
+**Take the suggestion.** Three of the documentation pull requests carry a reviewer's edit.
+
+- In #163 my example configuration listed the main club under `TEAMS` as well. The suggestion removed it, with the note that the main team does not normally appear in that list.
+- In #164 my walkthrough stopped at syncing activities. The reviewer did not think that command syncs the other data, and suggested adding the two commands for photos and GPS tracks.
+- In #167 my cache-clearing command used `rm -rf` and a path on my own machine. The suggestion was `rm -f` and a relative path.
+
+The approval of #162 came with a note of its own: the other fix would be to create the `ride_geo` row, the ride's geometry, after the ride.
+
+**Say what was not tested.** #165 was written by reading the code. Its description says the new-ride and existing-ride paths were traced, and that an end-to-end test, which needs a ride edited on Strava, was not performed. Nothing in the public record shows that test being done since.
+
+**One fix per pull request.** #621 exists so that formatting changes would not ride along with the bug fix in #619. The same three lint commits still went onto each of my open freezing-web branches, and my fix commit on #617 had also touched `.gitignore`. That pull request ended up carrying `.gitignore`, `README.md`, `bin/fmt.sh` and `pyproject.toml` beside the one function it was about. When the maintainers ported it to the monorepo four months later, they took the function and left the rest.
+
+## Open items
+
+- I have not opened a pull request against the monorepo, which the closing comment on #617 says is what deploys now. The three repositories above are archived.
+- Issue #620 is still open on the archived repository. It has not been re-filed against the monorepo, and this page does not claim the monorepo still has the crash.
+- The re-fetch in #165 was not tested end to end in the pull request, and nothing public shows it tested since.
 
 ## Links
 
-- [FreezingSaddles](https://freezingsaddles.org) — main challenge site
-- [GitHub Organization](https://github.com/freezingsaddles) — source code and repos
-
-## Status
-
-✅ *Active — updated each winter cycling season.*
+- [Freezing Saddles](https://freezingsaddles.org), the competition
+- [`freezingsaddles` on GitHub](https://github.com/freezingsaddles), and the current monorepo, [`freezingsaddles/freezing`](https://github.com/freezingsaddles/freezing)
+- The archived repositories I contributed to: [freezing-web](https://github.com/freezingsaddles/freezing-web), [freezing-sync](https://github.com/freezingsaddles/freezing-sync), [freezing-model](https://github.com/freezingsaddles/freezing-model)
+- My pull requests, as GitHub lists them: [freezing-web](https://github.com/freezingsaddles/freezing-web/pulls?q=is%3Apr+author%3Avelezf), [freezing-sync](https://github.com/freezingsaddles/freezing-sync/pulls?q=is%3Apr+author%3Avelezf), [freezing-model](https://github.com/freezingsaddles/freezing-model/pulls?q=is%3Apr+author%3Avelezf)
+- [My fork of freezing-model](https://github.com/velezf/freezing-model), which holds the branch behind #57
+- The contributors' copyright list is in the [freezing-web README](https://github.com/freezingsaddles/freezing-web/blob/main/README.md), under "Legal"
