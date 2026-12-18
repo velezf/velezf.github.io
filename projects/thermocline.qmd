@@ -1,0 +1,206 @@
+---
+title: "Thermocline: a map-first dive log"
+description: "A scuba dive log built around an oceanographer's map. Dives come in from dive computers through libdivecomputer and sit on an ocean base map with satellite sea temperature, modelled currents, chlorophyll and reef zones, and each dive keeps a paper-style logbook page with the sea's conditions from that day. Open source (MIT) and hosted at thermocline.blue for invited friends: 394 commits and 67 decision records in 17 days."
+date: "2026-12-17"
+categories: [marine science, GIS, remote sensing, mapping, Python, scuba diving, Flask, AWS]
+image: ../images/thermocline.jpg
+---
+
+## Overview
+
+Thermocline is a dive log where the map is the home screen. A dive comes in from a dive computer's file, waits in an inbox until I place it on a site, and from then on lives on a chart of the sea beside the things an oceanographer would want next to it: satellite sea surface temperature, modelled currents, chlorophyll, reef zones, wrecks and, as an extra, the ships passing overhead. Each dive also gets a page laid out like a paper logbook sheet, with its depth profile, a journal, and a snapshot of what the ocean was doing at that place on that day.
+
+The name is the layer where the sea turns cold within a few metres. A dive computer records water temperature all the way down, so the app draws temperature against depth beside every profile and marks a thermocline when the dive passed through one.
+
+Three things decided the shape, and all three are written into the repository's planning notes. The base map had to be an ocean map, because that is what makes this log different from a list with a map attached. Placing a dive had to be as easy as dropping a pin. And the log had to be able to leave: the notes say it must not become another trap like a dive-log app that is no longer supported.
+
+Thermocline was built with [Claude Code](https://claude.com/claude-code) working in the repository alongside me. Nearly every one of the 394 commits carries its co-author line, and the first features were built as parallel streams merged one at a time. My part was the diving, the direction, the judgment calls the decision records quote me on, and the approvals: every commit, merge, push and deploy waited for my word. Where this page says "we", that is who it means.
+
+::: {.callout-note}
+## Status, 2026-12-15
+Public on GitHub under the MIT licence, and live at [thermocline.blue](https://thermocline.blue) since 2026-12-05, with my own log on the server. Accounts are by invitation. The buddy features merged into `main` on 2026-12-15 and two people were invited that day to test them; the status file does not yet record those features as deployed. Shearwater import is the proven path; Garmin import is proven on one watch model only. Several pieces wait for real use: the dive outlook's thresholds and the rules that match two buddies' dives are first guesses, and the uptime check does not yet run as often as it is scheduled. The repository's status file is dated 2026-12-15. On 2026-12-17 the public address answered and led to the front page, which is all that was checked that day.
+:::
+
+![The app's public front page, run locally from the public repository. The dive and every number on it are invented examples drawn by the page itself; it runs no script and loads nothing from another site.](../images/thermocline/front-page.jpg){fig-alt="Screenshot of the Thermocline front page: the headline 'A dive log built around an oceanographer's map' above a drawing of an example dive profile to 30.2 m, with a temperature-by-depth curve falling from 27 to 21 degrees Celsius through a marked thermocline band."}
+
+## How it fits together
+
+```{mermaid}
+%%| fig-cap: "Diagram. Dive files are parsed in a separate worker; the browser fetches map tiles itself; point values for a dive's conditions are looked up by the server once and kept."
+flowchart TB
+  F["Shearwater Cloud export<br/>Garmin .fit or .zip"] --> W["Import worker<br/>libdivecomputer, locked down"]
+  W --> DB[("SQLite<br/>dives · samples · raw logs<br/>sites · trips · conditions")]
+  H["Dive entered by hand"] --> DB
+  E["NOAA CoastWatch ERDDAP<br/>PacIOOS · Copernicus toolbox"] -. "point values<br/>and fields" .-> API
+  DB <--> API["Flask app<br/>one package per feature"]
+  API --> SHEET["Logbook sheet<br/>profile · thermocline · journal"]
+  API --> MAP["Map<br/>MapLibre GL JS"]
+  T["Tile services<br/>Esri · NASA GIBS · Copernicus<br/>GEBCO · NOAA charts<br/>Allen Coral Atlas"] -. "tiles, fetched<br/>by the browser" .-> MAP
+  API --> OUT["Ways out<br/>Subsurface XML<br/>verified SQLite copy"]
+```
+
+| Piece | What it is |
+|---|---|
+| Server | Python, Flask, one SQLite file. Each feature is its own package that registers its routes through an `init_app(app)` hook, so adding a feature never edits another feature's files |
+| Dive-computer parsing | [libdivecomputer](https://github.com/subsurface/libdc), in the fork the Subsurface project maintains, pinned to one commit and loaded from Python with `ctypes` |
+| Map | MapLibre GL JS, pinned to one version with integrity hashes. Plain ES modules, no build step |
+| Charts | The depth profile and the temperature-by-depth panel are our own SVG code, not a chart library |
+| Sign-in | Passkeys only (WebAuthn, through the `webauthn` Python library), by invitation |
+| Hosting | One small ARM instance on AWS, defined with CDK, running two containers: the app under gunicorn, and Caddy for TLS |
+| Checks | GitHub Actions on every push: pytest with libdivecomputer built, `ruff`, three `node --test` suites, the CDK tests, and a smoke test of the ARM container image |
+
+## The map and where its data comes from
+
+The default base map is Esri's World Ocean Base, which shows shaded bathymetry, so the overlays sit on seafloor relief and not on a road map ([ADR 0017](https://github.com/velezf/thermocline/blob/main/docs/adr/0017-esri-world-ocean-base-basemap.md)). The server never proxies a tile. It only describes the layers, and the browser fetches them from the providers directly. Services that need a key or a polite rate limit are called from the server instead.
+
+![The map running locally on an invented log, 2026-12-17: the hourly Copernicus model sea temperature with current direction arrows around Bali and Lombok. The three teal dots are the invented log's dived sites and the amber one a wishlist site. The square edges along the coasts are the model's 1/12° grid.](../images/thermocline/map-model-currents.jpg){fig-alt="Screenshot of the Thermocline map. A layers panel on the left lists sea surface temperature, anomaly, hourly model temperature, chlorophyll and current layers. The map shows modelled sea temperature in yellow and orange with small arrows for current direction between the islands, and four site markers."}
+
+Every layer is somebody else's work. This is what each one is, as the code and decision records state it, and what it cannot tell a diver.
+
+| Layer | Data and credit | Grid and timing | Limits |
+|---|---|---|---|
+| Sea surface temperature | GHRSST MUR L4 v4.1 (NASA JPL), tiles from NASA EOSDIS GIBS | Daily since June 2002, gap-free analysis; the newest day is about two days behind | Observed but not timely. GIBS fixes the colours over 0 to 32 °C, so warm tropical water spans few of them. Tiles stop at zoom 7 |
+| SST anomaly | Same product, via GIBS | Daily since July 2019 | Same lag |
+| Chlorophyll-a | MODIS Aqua and VIIRS NOAA-20 (NASA OB.DAAC), via GIBS | Daily, about a day behind | A proxy for water clarity, not a measured visibility |
+| Sea temperature, hourly | Global ocean physics analysis and forecast, E.U. Copernicus Marine Service | 1/12° (about 9 km), hourly, June 2022 to ten days ahead; the map shows the current UTC hour | Modelled, not observed. Coloured over 68 to 90 °F only, so colder water takes the first colour |
+| Surface currents | Same Copernicus model: speed and direction tiles, plus animated particles read through Copernicus's own toolbox with a login | 1/12°, hourly, top model layer | Coarse next to land: reefs sit beside coast cells the model often treats as land, and one whole small island had no land cell at all, so particles crossed it until we kept them on OpenStreetMap's water polygons (tiles from OpenFreeMap) |
+| Wind | NOAA GFS 10 m wind, from PacIOOS's ERDDAP | 3-hourly steps, fetched at 1° | Shows the flow, not a value at a point. No gusts |
+| Reef zones | Allen Coral Atlas geomorphic classes (CC BY 4.0), vector tiles | 5 m, tropical reefs worldwide, from zoom 12 | Zones, not depths. Faint seams at tile joins |
+| Bathymetry and charts | GEBCO grid (GEBCO Compilation Group), handing off when zoomed in to NOAA electronic charts (NOAA Office of Coast Survey) | GEBCO is 15 arc-seconds, about 450 m. The charts have full detail in US waters and little or nothing elsewhere | Not for navigation. In the non-US Caribbean waters we checked, no free source had reef-scale depths |
+| Wrecks, dive spots, shops | OpenStreetMap, NOAA wrecks and obstructions, Wikidata, and two keyed services for dive sites and dive shops | Fetched on request for the view, into a local table | NOAA's wrecks are US-only and mostly unnamed. The keyed services have small free quotas |
+| Live ships | aisstream.io, through a relay on the server that keeps the key out of the browser | Live, held in memory only | No service guarantee. On 2026-12-01 the relay mostly showed "retrying", with live spells |
+
+Two choices here mattered more than the rest.
+
+**Observed and modelled sit side by side, labelled.** The MUR satellite analysis is the honest record of what the surface was, two days late. I asked for timeliness, and the product that gives temperature and currents for the current hour worldwide is a model ([ADR 0047](https://github.com/velezf/thermocline/blob/main/docs/adr/0047-hourly-copernicus-ocean-model.md)). The map keeps both, and the model layer's name says it is a model.
+
+**Detail runs out, and the map says so.** Esri's ocean tiles stop around zoom 10 outside US coasts. For a while the app drew Esri's grey "Map data not yet available" placeholder where they ran out, and until 2026-12-01 a black band between two zoom levels. The fix was to ask for real errors, turn a missing tile into a transparent one, and let a topographic map show through underneath ([ADR 0026](https://github.com/velezf/thermocline/blob/main/docs/adr/0026-world-topo-fills-inland-gaps-in-the-ocean-basemap.md)). The search for better depths around non-US Caribbean reefs ended in a table of sources tried and a plain conclusion: we found none that are free, so reef outlines at 5 m and satellite imagery are the best detail available there ([ADR 0027](https://github.com/velezf/thermocline/blob/main/docs/adr/0027-gebco-hands-off-to-noaa-charts-zoomed-in.md)).
+
+## The conditions kept with each dive
+
+Once a dive has a site, one click looks up what the sea was doing there that day and stores it with the dive. It is captured once and then kept fixed, with the dataset and data date behind every value, so the page stays a record even after providers reprocess or retire a product ([ADR 0014](https://github.com/velezf/thermocline/blob/main/docs/adr/0014-conditions-snapshot-captured-once.md)).
+
+Most of the numbers come from NOAA CoastWatch's ERDDAP servers, which answer a query for one point and day on a gridded dataset with a value, its units and the grid time actually used:
+
+- **Sea surface temperature:** MUR on its 0.01° grid, then NOAA Coral Reef Watch's 5 km CoralTemp.
+- **Chlorophyll and Kd490:** gap-filled 9 km products first, so cloud does not leave a hole, then near-real-time ones. Kd490 is how fast blue-green light fades with depth, a proxy for clarity. The words the sheet puts beside it ("clear") are our heuristic, not a standard.
+- **Waves:** significant wave height from the WaveWatch III global model at 0.5°.
+- **Current:** the Copernicus model at the dive's hour, from the nearest water cell within 0.2° of the site. Before June 2022, or without a Copernicus login, it falls back to NOAA's geostrophic currents from satellite altimetry, and the stored record carries that product's caveat: no wind-driven or tidal part, a 0.25° grid, unreliable near the equator.
+- **Heat stress:** Coral Reef Watch degree heating weeks and bleaching alert area. The alert labels reuse the classification from my [El Niño watch](el-nino-watch-2026.qmd) page, ported to plain Python.
+- **Moon:** phase and illumination, computed locally.
+
+A lookup is nine queries run one after another and takes about twenty seconds. An inland quarry or spring gets no sea temperature, waves, current or heat stress, and the stored record says why. One known weakness is time: a dive computer logs wall-clock time with no zone, so the hour is taken as nautical time from the site's longitude, which is an hour out in places that keep summer time ([ADR 0048](https://github.com/velezf/thermocline/blob/main/docs/adr/0048-dive-sheet-currents-from-copernicus.md)).
+
+## The logbook sheet and the thermocline
+
+![A logbook sheet rendered by the app for an invented dive, the same example the front page draws. The profile, gear and journal are invented. The Ocean conditions block is real: the app looked it up on 2026-12-17 from the datasets listed under Sources, for that place and date (the moon is computed locally).](../images/thermocline/dive-sheet.jpg){fig-alt="Screenshot of a paper-style logbook page for dive number 86 at Crystal Bay: a row of numbers, a depth profile to 30.2 m with a shaded thermocline band from 16 to 23 m and a temperature-by-depth curve beside it, gear and rating fields, an ocean conditions block with sea surface temperature, current, chlorophyll, clarity, waves, moon and a coral bleaching alert, the list of source datasets, a journal entry and a small map." width="78%"}
+
+The sheet is rendered on the server with the profile samples embedded in the page, and prints as one page per dive ([ADR 0018](https://github.com/velezf/thermocline/blob/main/docs/adr/0018-logbook-sheet-server-rendered-with-embedded-samples.md)). Journals are Markdown, drawn by a small renderer that escapes everything first, because notes arrive from imported files as well as from my keyboard.
+
+The temperature-by-depth panel was the feature I asked for after seeing it drawn on the front page. Its rules are in one file of constants ([thermocline.js](https://github.com/velezf/thermocline/blob/main/src/thermocline/static/js/logbook/thermocline.js)) and argued in [ADR 0063](https://github.com/velezf/thermocline/blob/main/docs/adr/0063-temperature-by-depth-and-the-thermocline.md):
+
+- One point per metre: the mean of the readings there, blended with the metres above and below by time spent in each.
+- The first minute is left out. The sensor starts at air temperature and lags. Measured across my own log, the first reading ran 1 °F warm at the median and up to 6 °F, and took 25 seconds at the median and 230 seconds at the ninth decile to settle. We built a two-minute cut first. I argued that two minutes is most of a descent, and going from two minutes to one changed no dive's answer about a thermocline.
+- A thermocline is marked only where the water cools at least 1.5 °C within 6 m.
+
+That is deliberately not an oceanographer's definition. A fixed gradient or the depth of the steepest one suits an instrument that reads hundredths of a degree at rest. A dive computer reads whole degrees while moving. The consequence is stated in the record too: most warm-water dives say "No thermocline", which is what the water did.
+
+## Getting dives in
+
+**Shearwater.** The primary import is the "export whole database" file from Shearwater Cloud. Inside it, each dive's profile is a compressed copy of the raw computer log, the same bytes a Bluetooth download returns. We parse that log with libdivecomputer, the open-source library that the Subsurface dive log is built on, and not the export formats that are reported to lose data ([ADR 0001](https://github.com/velezf/thermocline/blob/main/docs/adr/0001-shearwater-cloud-db-via-libdivecomputer.md)). A dive's identity is its computer's serial plus the same fingerprint bytes libdivecomputer and Subsurface use, so importing a file twice adds nothing, and a newer export never overwrites what I wrote in the logbook. The raw log is kept, so a better parser can read it again later.
+
+**What libdivecomputer took.** It is a C library, so the repository carries a build script that compiles the pinned commit, a `ctypes` binding for the parser API only, and a container image stage that builds it for the server. Tests that need the library skip when it is missing, so CI has a separate step that fails if the library does not load. Without it, a broken build would pass by skipping.
+
+**A locked-down worker.** Once the app was going online, a file someone uploads would reach C code inside a process that holds every account's data and the app's secrets. Before the first deploy we moved all parsing into a worker process started fresh for each import ([ADR 0059](https://github.com/velezf/thermocline/blob/main/docs/adr/0059-uploads-are-read-in-a-locked-down-worker-process.md)). It gets the upload as a read-only file descriptor and an environment with no secrets in it. On Linux it then installs a seccomp filter, a kernel feature that refuses chosen system calls, so it cannot open files, use the network or run programs. Its answer is checked field by field before anything is written. Each protection was removed in turn to confirm a test failed. The cost is about 0.1 s per import.
+
+**Garmin.** Garmin dives come in as the watch's own `.fit` files, several at once ([ADR 0064](https://github.com/velezf/thermocline/blob/main/docs/adr/0064-garmin-dives-from-fit-files.md)). On thirteen dives from one Garmin dive watch, every depth sample matched Garmin's own decoder, and 4,000 randomly damaged files were each read or refused without a crash. That is the whole evidence base: other models, multiple gases, decompression dives and tank transmitters are untried. Real Garmin files are never committed; the test file is an invented dive written byte by byte.
+
+Dives without a computer can be entered by hand, and two logs of one dive (a computer that split it at a brief surfacing, or the same dive on two computers) can be shown as one row without merging anything.
+
+## Sites, and a database that refuses mistakes
+
+Storage is SI everywhere and conversion happens in exactly one browser module, with imperial as my default display ([ADR 0004](https://github.com/velezf/thermocline/blob/main/docs/adr/0004-si-storage-display-conversion-in-units-js.md)). A site is a reusable place record that many dives point to, and "want to dive" is a flag on that same place (each person's own, since sites became shared), so a wishlist site becomes a dived site the moment a dive lands on it ([ADR 0006](https://github.com/velezf/thermocline/blob/main/docs/adr/0006-sites-are-reusable-records.md)). New dives wait in an inbox, and the site picker opens where that trip already is.
+
+![The same invented log: a site's panel with its three-day outlook and the exposure text worked out from OpenStreetMap's water polygons, and reef zones from the Allen Coral Atlas around the neighbouring islands. The base map here is Esri's topographic map showing through where the ocean tiles stop. Without a Copernicus login the outlook says it has no current.](../images/thermocline/site-panel-outlook.jpg){fig-alt="Screenshot of the map zoomed in on a coast. A panel on the right for the site Crystal Bay shows three outlook chips for Friday to Sunday, a sentence describing which way the site faces open water, and two invented dives logged there. Coloured reef zone outlines surround two small islands."}
+
+The largest change came when friends entered the picture. The first plan was one copy of the app per person. Three days later it was replaced by one shared database, because the feature I wanted, seeing that a dive was done together the way a ride is on Strava, needs two people's data in one place ([ADR 0055](https://github.com/velezf/thermocline/blob/main/docs/adr/0055-one-shared-database-with-an-owner-on-every-row.md)). Every personal row now carries its owner, and child rows reference their parent through a composite key that includes the owner, so the database itself refuses to link one person's dive to another's trip even if a query forgets to check. Sites became a shared catalog with a private option. A test calls every route in the app as a second account with the first account's ids, and fails if a route is neither covered nor on the short public list.
+
+## Your whole log can always leave
+
+There are two ways out, and they are on the same tab.
+
+The log exports as Subsurface XML, the format Subsurface itself writes ([ADR 0023](https://github.com/velezf/thermocline/blob/main/docs/adr/0023-export-to-subsurface-xml.md)). Checked against Subsurface's own export of the same dives, the sample depths were identical at the same times. Duration and mean depth differed slightly, because Subsurface computes its own from the samples and Thermocline stores the values libdivecomputer reports. The one day that did not line up was one where Subsurface holds several of the computer's logs merged into one dive and Thermocline keeps what the computer recorded. Showing several logs as one dive later became its own feature, which groups them and never merges.
+
+Backups are copies made with SQLite's online backup API, and a copy only counts once it passes an integrity check and holds as many rows per table as the source ([ADR 0022](https://github.com/velezf/thermocline/blob/main/docs/adr/0022-verified-rotating-backups.md)). They are made daily while the app is in use and before every import. On the server the same routine runs nightly and before every deploy, to versioned storage that keeps 35 days.
+
+The limit is recorded too: Thermocline cannot import its own Subsurface export yet, so a restore comes from a backup.
+
+## From my laptop to thermocline.blue
+
+For its first days the app ran only on my Mac. The move online is written up in decision records [0054](https://github.com/velezf/thermocline/blob/main/docs/adr/0054-hosted-on-one-ec2-instance-built-with-cdk.md) to [0061](https://github.com/velezf/thermocline/blob/main/docs/adr/0061-hardening-after-the-first-review.md). The brief I gave was short: online for invited friends, learn AWS along the way, the lowest budget possible, least-privilege access and budget alerts.
+
+- **One instance, priced first.** A `t4g.micro` with a 16 GiB disk, about $11.60 a month plus $27 a year for the domain by the estimate, with the things left out for cost listed beside their prices: no NAT gateway, no load balancer, no managed database. The first billed hours matched the estimate's rates.
+- **Least privilege, then simulated.** The access key on my Mac can do one thing, which is assume an operator role, and only with MFA. The policies were written before the stacks existed and run through AWS's policy simulator before the first deploy: 505 checks, none wrong after four additions.
+- **Deploys wait for me.** CI builds the ARM image, smoke-tests it, pushes that same image, and a deploy job then waits for my approval. On the server the deploy backs up the database, switches to the new image by digest, waits for a health check, and goes back on failure, restoring the database as well if the new image had migrated it.
+- **Passkeys by invitation.** A passkey is a key pair held by your device and unlocked by its fingerprint, face or PIN, so there is no password to store or phish. There is no sign-up page. An invitation is a single-use link valid for seven days, and the server keeps only a hash of its token ([ADR 0056](https://github.com/velezf/thermocline/blob/main/docs/adr/0056-sign-in-with-passkeys-by-invitation.md)). The tests drive the real verification code with a software authenticator, including the wrong origin and a reused challenge.
+- **A review the same day it went live.** It found no secret in any version of any file. It also found a host that would never update itself, nothing that would report a stopped site, containers holding default privileges, and a budget alert set so low it would fire every month. The fixes: a weekly self-update that reboots when packages changed (the first reboot, done by hand, took the site away for 20 seconds), an outside uptime check, dropped container capabilities, four browser security headers, DNS records saying the domain sends no mail, and alerts moved to 85 % and 100 % of a $15 budget.
+
+Buddies came last, merged on 2026-12-15: mutual buddy requests, a per-dive audience, a buddy's dives read-only, and "dived with" links that both divers have to confirm, the way buddies sign each other's paper logbooks ([ADR 0066](https://github.com/velezf/thermocline/blob/main/docs/adr/0066-dives-done-together.md)). The matching thresholds, a start within 20 minutes at sites within 300 m, are first guesses until there are real pairs.
+
+The site panel in the screenshot above also shows the dive outlook: a three-day call per site on a four-level scale, from forecast wind, waves and current judged against which way the site faces open water ([ADR 0050](https://github.com/velezf/thermocline/blob/main/docs/adr/0050-dive-outlook-per-site.md)). The levels are named in my words: "Sunday afternoons and wide boulevards", "Sporty", "Expect to self-rescue", and a fourth that is ruder. Its thresholds are starting values for me to tune after a trip, and the front page calls it what it is: a hint, not a dive plan.
+
+## How it is tested
+
+Tests never touch the network. One switch gates every outbound call, every client takes an injected session, and the records say which outside calls were verified live and which were built from documentation alone ([ADR 0010](https://github.com/velezf/thermocline/blob/main/docs/adr/0010-network-gate-and-offline-tests.md)). Browser logic lives in modules with no DOM so it runs under `node --test` without a package install.
+
+The repository states two counts. The Garmin import's record has 1,409 tests passing and 7 skipped on Linux arm64 with the seccomp filter in force, on 2026-12-15, before the buddy features merged. The infrastructure project had 57 tests of its own on 2026-12-05, which synthesize both stacks and check them against what the IAM policies allow.
+
+One practice recurs in the records: removing a protection to see whether a test notices. The import worker, the deploy and restore scripts and the buddy visibility rules were all checked that way. For the worker and the restore script every removal was caught. For the buddy rules two of twelve were not, because a second layer was hiding them, and they now have tests of their own.
+
+## The decision records
+
+Sixty-seven decision records in seventeen days is a lot of files. Most are about a page, and each has the same three parts: the decision, the alternatives, and the evidence, with dates. An accepted record is not edited. A later one supersedes it, and the [index](https://github.com/velezf/thermocline/blob/main/docs/adr/README.md) marks the old one.
+
+What they were for, in practice:
+
+- **Remembering why.** I can read why the model sea temperature is coloured from 68 to 90 °F, or why the outlook stops at three days, in my own quoted words and with the measurement that settled it.
+- **Changing course without pretending.** The one-copy-per-person plan is still in the repository, marked superseded in part, next to the record that replaced it.
+- **Keeping parallel work apart.** The first four features were built at the same time from one base commit and merged without touching each other's files, because the contract for routes and ownership was written first ([ADR 0003](https://github.com/velezf/thermocline/blob/main/docs/adr/0003-feature-packages-plug-in-through-init-app.md)).
+- **Separating verified from assumed.** The records say which outside services were actually reached and which fixtures were handwritten, starting with a table in ADR 0010.
+
+## What went wrong, and what it taught
+
+**A data source can end under you.** The dive sheet's currents first came from a NOAA altimetry product. On 2026-12-01 its newest day turned out to be 2026-09-28, so dives after early October would have had no current. We found it while looking for a currents source for the map, and moved the sheet to the Copernicus model with the altimetry product as the fallback.
+
+**A model's coast is not the coast.** Current particles ran straight across an island, because at 1/12° the model had no land cell there at all. The model's own mask could not fix that, so the particles now stay on OpenStreetMap's water and run up to the model's coast.
+
+**Usage policies are part of the design.** The site search was first built as search-as-you-type against OpenStreetMap's Nominatim, whose policy forbids autocomplete. It now searches my own sites as I type and asks Nominatim only on Enter ([ADR 0008](https://github.com/velezf/thermocline/blob/main/docs/adr/0008-place-search-via-nominatim-server-side.md)).
+
+**The first deploy finds what the simulation cannot.** It stopped on a CloudFormation parameter the execution role could not read, then on a security-group description containing an apostrophe, then at sign-in because GitHub's identity token for a newly created repository names it differently than the plan had assumed. The record's own conclusion: the simulation covers what CloudFormation's handlers say they call, and a deploy can still find what it cannot.
+
+**A check can look like it is checking.** The uptime workflow is scheduled twice an hour. In its first twelve hours GitHub started it once. Until that is understood, a stopped site could go hours before anyone is told, and nobody has yet seen the failure email arrive.
+
+**A zero is not nothing.** The Garmin watch writes 0 for "no decompression stop". Stored as a number, the Subsurface export would have said every sample was in deco. It is stored as empty.
+
+## Open items
+
+As the repository records them on 2026-12-15:
+
+- **The uptime check.** Prove the failure email with a run made to fail on purpose, or add a second check. A failed nightly backup also still tells nobody.
+- **Garmin breadth.** One watch model on single-gas, no-deco dives. Everything else goes through the same parser untried.
+- **Thresholds waiting for data.** The outlook's levels, the buddy match's 20 minutes and 300 m, and whether the thermocline rule, tuned to a sensor that reads whole degrees Fahrenheit, suits other computers.
+- **Round trip.** Thermocline cannot import its own Subsurface export.
+- **Phones.** The top bar is wider than a phone's screen, and the planned web-app manifest, which would let it install on a phone, is not recorded as built.
+- **Smaller gaps.** Photos have a table and no page. Live ships have one watch area for the whole server. The dive's "Water temp" range still includes the first, air-warmed reading. A full Content-Security-Policy is still to come.
+- **Paperwork.** Seven of the last ten decision records are still marked proposed.
+
+## Links
+
+- [GitHub repository](https://github.com/velezf/thermocline) (MIT licence: [LICENSE](https://github.com/velezf/thermocline/blob/main/LICENSE)) · the hosted copy: [thermocline.blue](https://thermocline.blue)
+- [README](https://github.com/velezf/thermocline/blob/main/README.md) · [status and next steps](https://github.com/velezf/thermocline/blob/main/docs/RESUME.md) · [API contracts](https://github.com/velezf/thermocline/blob/main/docs/api.md) · [schema](https://github.com/velezf/thermocline/blob/main/src/thermocline/schema.sql)
+- [Index of all 67 decision records](https://github.com/velezf/thermocline/blob/main/docs/adr/README.md)
+- Map and data: [0015 ocean data sources](https://github.com/velezf/thermocline/blob/main/docs/adr/0015-ocean-data-sources.md) · [0028 reef zones](https://github.com/velezf/thermocline/blob/main/docs/adr/0028-reef-zones-from-the-allen-coral-atlas.md) · [0044 wind particles](https://github.com/velezf/thermocline/blob/main/docs/adr/0044-wind-particles-and-open-in-windy.md) · [0045 current particles](https://github.com/velezf/thermocline/blob/main/docs/adr/0045-current-particles-from-copernicus-marine.md) · [0046 particles stay on water](https://github.com/velezf/thermocline/blob/main/docs/adr/0046-current-particles-stay-on-water.md) · [layer catalogue](https://github.com/velezf/thermocline/blob/main/src/thermocline/ocean/layers.py) · [conditions lookup](https://github.com/velezf/thermocline/blob/main/src/thermocline/ocean/conditions.py)
+- Hosting: [0060 how the server runs](https://github.com/velezf/thermocline/blob/main/docs/adr/0060-how-the-server-runs-and-is-deployed.md) · [CI workflow](https://github.com/velezf/thermocline/blob/main/.github/workflows/ci.yml) · [uptime workflow](https://github.com/velezf/thermocline/blob/main/.github/workflows/uptime.yml)
+- Buddies: [0057](https://github.com/velezf/thermocline/blob/main/docs/adr/0057-buddies-and-dives-done-together.md) · [0065](https://github.com/velezf/thermocline/blob/main/docs/adr/0065-buddies-first-part.md) · [0067](https://github.com/velezf/thermocline/blob/main/docs/adr/0067-trips-shared-with-buddies.md)
+- Built on: [libdivecomputer (Subsurface fork)](https://github.com/subsurface/libdc) · [Subsurface](https://subsurface-divelog.org) · [MapLibre GL JS](https://maplibre.org) · data from NASA GIBS, NOAA CoastWatch and Coral Reef Watch, PacIOOS, the E.U. Copernicus Marine Service, GEBCO, the Allen Coral Atlas, Esri and OpenStreetMap contributors
+- Related on this site: [2026 El Niño watch](el-nino-watch-2026.qmd)
